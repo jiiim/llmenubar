@@ -58,7 +58,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
         case .maxMemory, .maxContext, .pleMemory, .expertMemory, .sparseKVMemory, .idleRelease, .weights, .activations,
              .cachedStates, .recalibrateANE:
             return .memory
-        case .maxCacheDisk, .maxCacheDiskWrites, .cacheDirectory:
+        case .maxCacheDisk, .maxCacheDiskWrites, .cacheHistorySpacing, .cacheDirectory:
             return .cache
         case .apiKey, .localModelName, .servedModelNames:
             return .api

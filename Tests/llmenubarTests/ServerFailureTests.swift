@@ -149,6 +149,11 @@ final class ServerFailureTests: XCTestCase {
             ("Invalid server configuration: This engine has no --activations option. Update the engine, or clear this setting.", .memory),
             ("Invalid server configuration: This engine has no --shutdown-timeout option. Update the engine, or clear this setting.", .requests),
             ("Invalid server configuration: This engine has no --draft-revision option. Update the engine, or clear this setting.", .model),
+            ("Invalid server configuration: This engine has no --cache-history-spacing option. Update the engine, or clear this setting.", .cache),
+            ("splash serve: error: --cache-history-spacing needs the SSD cache, which --max-cache-disk 0 turns off", .cache),
+            ("Invalid server configuration: This engine has no --max-cache-disk-writes option. Update the engine, or clear this setting.", .cache),
+            ("splash serve: error: --persistent-cache needs the SSD cache", .cache),
+            ("splash serve: error: argument --cache-dir: not a directory", .cache),
             ("the model's weights file cannot be read", .model),
         ]
         for (message, pane) in cases {

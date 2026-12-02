@@ -36,10 +36,14 @@ struct SplashDerivedState: Equatable, Sendable {
             }
         }
 
-        guard config.modelSource == .local else {
-            state.draftIssue = hubDraftIssue(config)
-            return state
+        if PathText.isAbsolute(config.draftModel) {
+            let path = PathText.expandingTilde(config.draftModel)
+            var isDirectory: ObjCBool = false
+            if !(FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue) {
+                state.draftIssue = "Choose the folder of a DFlash2 draft."
+            }
         }
+        guard config.modelSource == .local else { return state }
         if config.hasModel {
             if case .failure(let issue) = SplashModel.inspectLocalModel(atPath: config.modelPath) {
                 state.modelIssue = issue
@@ -51,13 +55,6 @@ struct SplashDerivedState: Equatable, Sendable {
                 state.visionProjectorIssue = "Choose a readable GGUF vision projector file."
             } else if !SplashModel.hasGGUFMagic(atPath: path) {
                 state.visionProjectorIssue = "That file is not a GGUF."
-            }
-        }
-        if !config.draftModel.isEmpty {
-            let path = PathText.expandingTilde(config.draftModel)
-            var isDirectory: ObjCBool = false
-            if !(FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue) {
-                state.draftIssue = "Choose the folder of a DFlash2 draft."
             }
         }
         return state
@@ -78,11 +75,6 @@ struct SplashDerivedState: Equatable, Sendable {
         case .splash: return (build, nil)
         }
     }
-
-    private static func hubDraftIssue(_ config: ServerConfiguration.Config) -> String? {
-        guard !config.draftModel.isEmpty, !SplashModel.isRepositoryID(config.draftModel) else { return nil }
-        return "Enter a draft as owner/repo."
-    }
 }
 
 // MARK: - Validation
@@ -98,7 +90,7 @@ extension ServerConfiguration.Config {
         case modelCacheDirectory, chatTemplatePath
         case host, port, allowedHosts, allowedOrigins, apiKey, huggingFaceToken
         case maxMemory, maxContext, pleMemory, expertMemory, sparseKVMemory, idleRelease, weights, activations, cachedStates, recalibrateANE
-        case maxCacheDisk, maxCacheDiskWrites, cacheDirectory
+        case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, cacheDirectory
         case servedModelNames, reasoningEffort, thinkingTokenBudget, thinkingEndText
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout, queueSize, maxConcurrentRequests, decodeShare
         case samplingTemperature, samplingTopP, samplingTopK, samplingMinP
@@ -151,27 +143,21 @@ extension ServerConfiguration.Config {
             }
         }
         if !draftModel.isEmpty {
-            switch modelSource {
-            case .huggingFace:
-                if !SplashModel.isRepositoryID(draftModel) {
-                    fail(.draftModel, "Enter a draft as owner/repo.")
-                }
-            case .local:
-                if !PathText.isAbsolute(draftModel) {
-                    fail(.draftModel, "Choose the draft folder with the Choose button.")
-                } else if let issue = derived.draftIssue {
-                    fail(.draftModel, issue)
-                }
+            if PathText.isAbsolute(draftModel) {
+                if let issue = derived.draftIssue { fail(.draftModel, issue) }
+            } else if modelSource == .local {
+                fail(.draftModel, "Choose the draft folder with the Choose button.")
+            } else if !SplashModel.isRepositoryID(draftModel) {
+                fail(.draftModel, "Enter a draft as owner/repo or choose its folder.")
             }
         }
-        // A revision belongs to a Hugging Face model. Local files show no row
-        // for one and send none, so a saved one is left alone.
-        if modelSource == .huggingFace {
-            for (value, field) in [(revision, Field.revision), (draftRevision, Field.draftRevision)]
-            where value.contains(where: \.isWhitespace) || value.hasPrefix("-") {
+        func checkRevision(_ value: String, field: Field) {
+            if value.contains(where: \.isWhitespace) || value.hasPrefix("-") {
                 fail(field, "Enter a branch, tag or commit.")
             }
         }
+        if modelSource == .huggingFace { checkRevision(revision, field: .revision) }
+        if usesDraftRepository { checkRevision(draftRevision, field: .draftRevision) }
 
         // Network and access.
         let address = ListenAddress(host)
@@ -213,9 +199,6 @@ extension ServerConfiguration.Config {
         where name.hasPrefix("-") || name.contains("/") || !ListenAddress(name).isWellFormed {
             fail(.allowedHosts, "“\(name)” is not a host name. Give the name alone, without a port.")
         }
-        if thinkingEndText.hasPrefix("-") {
-            fail(.thinkingEndText, "Text that starts with a dash is read as an option. Start it with a word.")
-        }
         if !apiKey.isEmpty, apiKey.unicodeScalars.contains(where: { $0.value <= 32 || $0.value >= 127 }) {
             fail(.apiKey, "A key can use only visible ASCII characters, with no spaces.")
         }
@@ -247,11 +230,16 @@ extension ServerConfiguration.Config {
         check(maxCacheDisk, .maxCacheDisk, "Use auto, 0 to turn it off, or a size such as 16G.", &errors) {
             SplashOptionValues.isAuto($0) || SplashOptionValues.plainWholeNumber($0) == "0" || SplashOptionValues.byteCount($0) != nil
         }
-        check(maxCacheDiskWrites, .maxCacheDiskWrites, "Use 0 for no limit, or a size such as 200G.", &errors) {
-            SplashOptionValues.plainWholeNumber($0) == "0" || SplashOptionValues.byteCount($0) != nil
-        }
-        if persistentCache, !cacheDirectory.isEmpty, !PathText.isAbsolute(cacheDirectory) {
-            fail(.cacheDirectory, "Choose the folder with the Choose button.")
+        if usesSSDCache {
+            check(maxCacheDiskWrites, .maxCacheDiskWrites, "Use 0 for no limit, or a size such as 200G.", &errors) {
+                SplashOptionValues.plainWholeNumber($0) == "0" || SplashOptionValues.byteCount($0) != nil
+            }
+            check(cacheHistorySpacing, .cacheHistorySpacing, "SSD cache history spacing must be 4K to 1010000 tokens, such as 8K or 16K.", &errors) {
+                SplashOptionValues.cacheHistorySpacing($0) != nil
+            }
+            if persistentCache, !cacheDirectory.isEmpty, !PathText.isAbsolute(cacheDirectory) {
+                fail(.cacheDirectory, "Choose the folder with the Choose button.")
+            }
         }
 
         // Where Hugging Face models download.
@@ -285,7 +273,7 @@ extension ServerConfiguration.Config {
             fail(.servedModelNames, "“\(name)” cannot be a model name: no spaces or URL characters, and no leading dash.")
         }
         check(thinkingTokenBudget, .thinkingTokenBudget, "Use a whole number of tokens.", &errors) {
-            SplashOptionValues.wholeNumber($0) != nil
+            SplashOptionValues.nonnegativeInteger($0) != nil
         }
 
         // Requests.
@@ -295,12 +283,12 @@ extension ServerConfiguration.Config {
         check(maxImagePixels, .maxImagePixels,
               "Use a number from \(SplashOptionValues.imagePixelRange.lowerBound) to \(SplashOptionValues.imagePixelRange.upperBound).",
               &errors) {
-            SplashOptionValues.wholeNumber($0).map(SplashOptionValues.imagePixelRange.contains) ?? false
+            SplashOptionValues.pythonInteger($0).map(SplashOptionValues.imagePixelRange.contains) ?? false
         }
         check(requestTimeout, .requestTimeout, "Use a duration such as 30m, 2h or 3600.", &errors) {
             SplashOptionValues.seconds($0) != nil
         }
-        check(shutdownTimeout, .shutdownTimeout, "Use a whole number from 0 to 15.", &errors) {
+        check(shutdownTimeout, .shutdownTimeout, "Use off, 0, or a duration up to 15 seconds, such as 2.5s.", &errors) {
             SplashOptionValues.isShutdownTimeout($0)
         }
         check(queueSize, .queueSize, "Use a whole number greater than 0.", &errors) {
@@ -373,7 +361,10 @@ extension ServerConfiguration.Config {
         add(.pleMemory, "--ple-memory", when: !pleMemory.isEmpty)
         add(.expertMemory, "--expert-memory", when: !expertMemory.isEmpty)
         add(.sparseKVMemory, "--sparse-kv-memory", when: !sparseKVMemory.isEmpty)
-        add(.maxCacheDiskWrites, "--max-cache-disk-writes", when: !maxCacheDiskWrites.isEmpty)
+        add(.maxCacheDiskWrites, "--max-cache-disk-writes",
+            when: usesSSDCache && !maxCacheDiskWrites.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        add(.cacheHistorySpacing, "--cache-history-spacing",
+            when: usesSSDCache && !cacheHistorySpacing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         add(.reasoningEffort, "--reasoning-effort",
             when: reasoningEffort != .modelDefault && reasoningScope == .everyRequest)
         add(.chatTemplatePath, "--chat-template-file", when: !chatTemplatePath.isEmpty)
@@ -389,7 +380,7 @@ extension ServerConfiguration.Config {
             add(parameter.field, "--sampling-default", when: !self[keyPath: parameter.keyPath].isEmpty)
         }
         add(.recalibrateANE, "--recalibrate-ane", when: recalibrateANE)
-        add(.draftRevision, "--draft-revision", when: modelSource == .huggingFace && !draftRevision.isEmpty)
+        add(.draftRevision, "--draft-revision", when: usesDraftRepository && !draftRevision.isEmpty)
         add(.weights, "--weights", when: weights != .standard)
         add(.activations, "--activations", when: activations != .standard)
         add(.cachedStates, "--cached-states", when: cachedStates != .standard)

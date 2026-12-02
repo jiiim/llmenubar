@@ -255,8 +255,7 @@ final class LiveSplashTests: XCTestCase {
     }
 
     /// Splash accepts every stop grace the app accepts and refuses those past
-    /// its range, and it gets past the other options of 1.7.4. The app offers
-    /// whole seconds only, so it refuses forms Splash would take.
+    /// its range, and it gets past the other options of 1.7.4.
     ///
     ///     LLMENUBAR_LIVE_SPLASH=/path/to/splash swift test \
     ///         --filter LiveSplashTests/testTheOptionsOfSplash174AreTakenAsTheAppSendsThem
@@ -290,6 +289,7 @@ final class LiveSplashTests: XCTestCase {
         }
 
         for (text, refused) in [("0", false), ("00", false), ("1", false), ("05", false), ("15", false),
+                                ("2.5s", false), (".25m", false), ("off", false), ("15.001s", true),
                                 ("16", true), ("-1", true), ("x", true)] {
             var config = base
             config.shutdownTimeout = text
@@ -301,6 +301,68 @@ final class LiveSplashTests: XCTestCase {
         config.draftRevision = "main"
         config.activations = .auto
         XCTAssertFalse(try engineRefuses(config), "weights, draft revision and activations")
+    }
+
+    /// Splash 1.7.5 accepts every history spacing the app accepts and refuses
+    /// those outside its range, and turning the SSD cache off leaves off the
+    /// cache's other options so Splash never refuses them together.
+    ///
+    ///     LLMENUBAR_LIVE_SPLASH=/path/to/splash swift test \
+    ///         --filter LiveSplashTests/testTheOptionsOfSplash175AreTakenAsTheAppSendsThem
+    func testTheOptionsOfSplash175AreTakenAsTheAppSendsThem() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        var base = ServerConfiguration.Config()
+        base.splashPath = splash
+        base.huggingFaceModel = "owner/does-not-exist:Q4"
+        base.offline = true
+        base.port = 8_796
+        guard SplashDerivedState.compute(for: base).build.serveFlags.contains("--cache-history-spacing") else {
+            throw XCTSkip("this Splash predates the options of 1.7.5")
+        }
+
+        func engineRefuses(_ config: ServerConfiguration.Config) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher.executable)
+            process.arguments = launcher.leadingArguments + SplashCommand.arguments(configuration: config)
+            process.environment = SplashCommand.launchEnvironment(configuration: config, launcher: launcher)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return !output.contains("cannot resolve")
+        }
+
+        for (text, refused) in [("4K", false), ("4096", false), ("8k", false), ("16K", false),
+                                ("8_192", false), ("+8K", false), ("４k", false), ("8__192", true),
+                                ("986K", false), ("1M", false), ("1010000", false),
+                                ("0", true), ("4095", true), ("3K", true), ("987K", true),
+                                ("1010001", true), ("2M", true), ("8.5K", true), ("auto", true)] {
+            var config = base
+            config.cacheHistorySpacing = text
+            XCTAssertEqual(config.validationErrors()[.cacheHistorySpacing] != nil, refused, "the app, history spacing \(text)")
+            XCTAssertEqual(try engineRefuses(config), refused, "Splash, history spacing \(text)")
+        }
+
+        var localDraft = base
+        localDraft.draftModel = FileManager.default.temporaryDirectory.path
+        localDraft.draftRevision = "unused"
+        XCTAssertNil(localDraft.validationErrors(derived: .compute(for: localDraft))[.draftModel])
+        XCTAssertFalse(try engineRefuses(localDraft), "Hub model with a local draft folder")
+
+        var cacheOff = base
+        cacheOff.maxCacheDisk = "0"
+        cacheOff.maxCacheDiskWrites = "200G"
+        cacheOff.cacheHistorySpacing = "16K"
+        cacheOff.persistentCache = true
+        cacheOff.cacheDirectory = "/tmp/cache"
+        XCTAssertEqual(cacheOff.validationErrors(), [:])
+        XCTAssertFalse(try engineRefuses(cacheOff), "turning the SSD cache off omits the cache's other options")
     }
 
     /// `--host unix:PATH` is a value of an option every Splash lists, so the

@@ -122,6 +122,11 @@ final class ModelFamilyTests: XCTestCase {
         var memory = ModelFamilyMemory()
         memory.record(config)
         XCTAssertEqual(memory.companions(for: "a/b"), .init(visionProjector: "", draft: "owner/draft"))
+
+        config.draftModel = "/draft"
+        config.draftRevision = "v1"
+        memory.record(config)
+        XCTAssertEqual(memory.companions(for: "a/b"), .init(draft: "/draft"))
     }
 
     func testADraftRevisionGoesWithItsDraft() throws {

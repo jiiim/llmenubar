@@ -306,6 +306,12 @@ final class ProcessLaunchTests: XCTestCase {
         defer { if manager.isProcessRunning { manager.terminate() } }
         XCTAssertNotNil(manager.launch(configuration: config))
         XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+
+        manager.terminate()
+        config.persistentCache = true
+        config.maxCacheDisk = "0"
+        XCTAssertNotNil(manager.launch(configuration: config))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path), "the SSD cache is off")
     }
 
     // MARK: Failure reasons

@@ -14,16 +14,24 @@ import Foundation
 /// dropped where it does group, and elsewhere stays the decimal point the app
 /// itself writes. Where the comma marks fractions and a space groups, as in
 /// France, both mark a fraction. One separator before exactly three digits, as
-/// in `5,000`, groups only if it is the locale's grouping dot or comma. Spaces
-/// and apostrophes, which also group digits, are dropped. Malformed text
+/// in `5,000`, groups only if it is the locale's grouping dot or comma. Spaces,
+/// apostrophes and underscores, which also group digits, are dropped, however
+/// many and wherever they sit. Malformed text
 /// and text that is not a number with an optional unit are left as they are.
 enum TypedNumbers {
     static func read(_ text: String, takesFraction: (_ unit: String) -> Bool, locale: Locale) -> String {
-        let compact = String(text.filter { !$0.isWhitespace && $0 != "'" && $0 != "’" })
+        let compact = String(text.filter { !$0.isWhitespace && $0 != "'" && $0 != "’" && $0 != "_" })
         let sign = compact.prefix { $0 == "-" || $0 == "+" }
         let number = compact.dropFirst(sign.count).prefix { isDigit($0) || isSeparator($0) }
         let unit = compact.dropFirst(sign.count + number.count)
-        guard sign.count <= 1, number.contains(where: isDigit), unit.allSatisfy(\.isLetter) else { return text }
+        let isExponent = unit.range(of: #"^[eE][+-]?[0-9]+[A-Za-z]*$"#, options: .regularExpression) != nil
+        guard sign.count <= 1, number.contains(where: isDigit), isExponent || unit.allSatisfy(\.isLetter)
+        else { return text }
+        // With an exponent the number is a float as Python writes it: a dot is
+        // its point, whatever the locale does with a dot before three digits.
+        if isExponent, number.range(of: #"^[0-9]*\.?[0-9]*$"#, options: .regularExpression) != nil {
+            return String(sign) + String(number) + String(unit)
+        }
         let marks = Marks(locale)
         let forgiven = forgivingGrouping(String(number), fraction: takesFraction(String(unit)), marks: marks)
         // What cannot be read keeps the text as typed.
@@ -171,9 +179,9 @@ extension ServerConfiguration.Config {
         let sizes: [Field] = [\.maxMemory, \.pleMemory, \.expertMemory, \.sparseKVMemory,
                               \.maxCacheDisk, \.maxCacheDiskWrites, \.maxRequestSize]
         read(sizes) { !$0.isEmpty }
-        read([\.maxContext, \.thinkingTokenBudget, \.maxImagePixels, \.shutdownTimeout, \.queueSize,
+        read([\.maxContext, \.cacheHistorySpacing, \.thinkingTokenBudget, \.maxImagePixels, \.queueSize,
               \.maxConcurrentRequests, \.samplingTopK]) { _ in false }
-        read([\.idleRelease, \.requestTimeout, \.decodeShare, \.samplingTemperature, \.samplingTopP,
+        read([\.idleRelease, \.requestTimeout, \.shutdownTimeout, \.decodeShare, \.samplingTemperature, \.samplingTopP,
               \.samplingMinP, \.samplingPresencePenalty, \.samplingFrequencyPenalty,
               \.samplingRepetitionPenalty]) { _ in true }
         // No SSD cache, or no write limit, is `0` whatever unit follows it.

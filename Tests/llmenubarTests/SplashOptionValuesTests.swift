@@ -48,6 +48,20 @@ final class SplashOptionValuesTests: XCTestCase {
         }
     }
 
+    func testCacheHistorySpacing() {
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("4K"), 4_096)
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("4096"), 4_096)
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("8k"), 8_192)
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("16K"), 16_384)
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("986K"), 1_009_664)
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("1M"), 1_000_000)
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("1010000"), 1_010_000)
+        for text in ["", "0", "4095", "3K", "987K", "1010001", "2M", "K", "1.5K", "-4K", "auto",
+                     "99999999999999999999"] {
+            XCTAssertNil(SplashOptionValues.cacheHistorySpacing(text), text)
+        }
+    }
+
     func testWholeNumbersAndDecimals() {
         XCTAssertEqual(SplashOptionValues.wholeNumber("0"), 0)
         XCTAssertEqual(SplashOptionValues.wholeNumber("32"), 32)
@@ -61,6 +75,18 @@ final class SplashOptionValuesTests: XCTestCase {
         XCTAssertNil(SplashOptionValues.nonnegativeDecimal("nan"))
         XCTAssertNil(SplashOptionValues.nonnegativeDecimal("inf"))
         XCTAssertNil(SplashOptionValues.nonnegativeDecimal("1,5"))
+        for text in ["+0.5", "1e-1", ".5", "5e-1", "1_0.5"] {
+            XCTAssertNotNil(SplashOptionValues.nonnegativeDecimal(text), text)
+        }
+        for text in ["+5", "1_0", "0", " 7 "] {
+            XCTAssertNotNil(SplashOptionValues.nonnegativeInteger(text), text)
+        }
+        for text in ["-1", "1.5", "", "1__0"] {
+            XCTAssertNil(SplashOptionValues.nonnegativeInteger(text), text)
+        }
+        XCTAssertNotNil(SplashOptionValues.nonnegativeInteger("1" + String(repeating: "0", count: 4_299)))
+        XCTAssertNil(SplashOptionValues.nonnegativeInteger("1" + String(repeating: "0", count: 4_300)),
+                     "Python reads at most 4300 digits")
     }
 
     func testAutoIsRecognizedInAnyCase() {

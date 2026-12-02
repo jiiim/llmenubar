@@ -104,6 +104,11 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         // "model" in passing still opens the pane that can fix it.
         if lowercased.contains("socket") { return .server }
         if lowercased.contains("chat template") { return .model }
+        if lowercased.contains("--cache-history-spacing") || lowercased.contains("--max-cache-disk")
+            || lowercased.contains("--persistent-cache") || lowercased.contains("--cache-dir")
+            || lowercased.contains("ssd cache") {
+            return .cache
+        }
         // The flags, not the words: a bad weights file is about the model.
         if lowercased.contains("cached") || lowercased.contains("--weights")
             || lowercased.contains("--activations") {

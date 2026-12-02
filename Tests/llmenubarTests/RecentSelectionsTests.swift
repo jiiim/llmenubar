@@ -113,6 +113,10 @@ final class RecentSelectionsTests: XCTestCase {
                 RecentSelections.Entry(field: .huggingFaceModel, path: "a/b:Q4"),
             ]
         )
+        config.draftModel = "/draft"
+        config.visionProjectorPath = "/stale-projector"
+        XCTAssertEqual(RecentSelections.entries(in: config).last, .init(field: .draft, path: "/draft", family: "a/b"))
+
         config.huggingFaceModel = "not a model"
         XCTAssertEqual(
             RecentSelections.entries(in: config),

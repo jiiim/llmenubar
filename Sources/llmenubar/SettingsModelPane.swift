@@ -59,16 +59,24 @@ extension SettingsView {
                         text: $editor.draft.draftModel,
                         field: .draftModel,
                         prompt: "Chosen by the engine",
-                        note: "A DFlash2 draft repository to use instead of the one the engine picks for the model, as owner/repo.",
-                        monospaced: true
+                        note: "Enter a DFlash2 draft repository as owner/repo, or choose a draft folder on this Mac.",
+                        monospaced: true,
+                        trailing: {
+                            AnyView(HStack(spacing: 8) {
+                                Button("Choose Folder…") { choosePath(field: .draft) }
+                                recentPathsMenu("Draft", field: .draft)
+                            })
+                        }
                     )
-                    textRow(
-                        "Draft revision",
-                        text: $editor.draft.draftRevision,
-                        field: .draftRevision,
-                        prompt: "Default branch",
-                        note: "A branch, tag or commit of the draft repository."
-                    )
+                    if draft.usesDraftRepository {
+                        textRow(
+                            "Draft revision",
+                            text: $editor.draft.draftRevision,
+                            field: .draftRevision,
+                            prompt: "Default branch",
+                            note: "A branch, tag or commit of the draft repository."
+                        )
+                    }
                 }
             case .local:
                 Section("Files on this Mac") {

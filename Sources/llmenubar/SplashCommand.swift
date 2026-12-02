@@ -48,7 +48,7 @@ enum SplashCommand {
         if !config.draftModel.isEmpty {
             args += ["--draft-model", PathText.expandingTilde(config.draftModel)]
         }
-        if config.modelSource == .huggingFace {
+        if config.usesDraftRepository {
             valued("--draft-revision", config.draftRevision, into: &args)
         }
         if config.languageOnly { args.append("--language-only") }
@@ -81,11 +81,14 @@ enum SplashCommand {
 
         // SSD cache.
         valued("--max-cache-disk", SplashOptionValues.plainWholeNumber(config.maxCacheDisk), into: &args)
-        valued("--max-cache-disk-writes", SplashOptionValues.plainWholeNumber(config.maxCacheDiskWrites), into: &args)
-        if config.persistentCache {
-            args.append("--persistent-cache")
-            if !config.cacheDirectory.isEmpty {
-                args += ["--cache-dir", PathText.expandingTilde(config.cacheDirectory)]
+        if config.usesSSDCache {
+            valued("--max-cache-disk-writes", SplashOptionValues.plainWholeNumber(config.maxCacheDiskWrites), into: &args)
+            valued("--cache-history-spacing", config.cacheHistorySpacing, into: &args)
+            if config.persistentCache {
+                args.append("--persistent-cache")
+                if !config.cacheDirectory.isEmpty {
+                    args += ["--cache-dir", PathText.expandingTilde(config.cacheDirectory)]
+                }
             }
         }
 
@@ -122,7 +125,9 @@ enum SplashCommand {
 
     private static func valued(_ flag: String, _ text: String, into args: inout [String]) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { args += [flag, trimmed] }
+        guard !trimmed.isEmpty else { return }
+        // A value that starts with a dash would be read as an option.
+        if trimmed.hasPrefix("-") { args.append("\(flag)=\(trimmed)") } else { args += [flag, trimmed] }
     }
 
     /// The environment variable that would make Splash refuse the effort this

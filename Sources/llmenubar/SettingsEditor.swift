@@ -82,7 +82,7 @@ final class SettingsEditor: ObservableObject {
 
     /// Whether the draft's cache size, as Apply would save it, turns the SSD
     /// cache off.
-    var draftTurnsCacheOff: Bool { candidate(from: draft).maxCacheDisk == "0" }
+    var draftTurnsCacheOff: Bool { !candidate(from: draft).usesSSDCache }
 
     func settingsValidationErrors(
         for config: ServerConfiguration.Config,

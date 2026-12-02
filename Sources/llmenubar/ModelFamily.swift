@@ -99,7 +99,7 @@ struct ModelFamilyMemory: Codable, Equatable {
             visionProjector: config.modelSource == .local
                 ? config.visionProjectorPath.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             draft: config.draftModel.trimmingCharacters(in: .whitespacesAndNewlines),
-            draftRevision: config.modelSource == .huggingFace
+            draftRevision: config.usesDraftRepository
                 ? config.draftRevision.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         )
     }
@@ -132,7 +132,7 @@ struct ModelFamilyMemory: Codable, Equatable {
         let oldProjector = config.visionProjectorPath
         // A draft and its revision go together, and are reported as the draft.
         // Local files have no revision, whatever is still saved for the Hub.
-        let oldRevision = config.modelSource == .huggingFace ? config.draftRevision : ""
+        let oldRevision = config.usesDraftRepository ? config.draftRevision : ""
         let oldDraft = [config.draftModel, oldRevision]
         let newDraft = [target.draft, target.draftRevision]
         guard target.visionProjector != oldProjector || newDraft != oldDraft else { return nil }

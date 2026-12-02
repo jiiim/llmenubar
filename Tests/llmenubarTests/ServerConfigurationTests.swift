@@ -182,6 +182,38 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(decoded, normalized)
     }
 
+    func testTheOptionsOfSplash175AreSavedAndLoaded() throws {
+        var config = ServerConfiguration.Config()
+        config.cacheHistorySpacing = " 16K "
+        let normalized = config.normalized()
+        XCTAssertEqual(normalized.cacheHistorySpacing, "16K")
+        let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(normalized))
+        XCTAssertEqual(decoded, normalized)
+    }
+
+    func testATildeThatNamesNoHomeIsNotTakenForADraftFolder() {
+        var config = ServerConfiguration.Config()
+        config.draftModel = "~owner/draft"
+        XCTAssertEqual(config.normalized().draftModel, "~owner/draft")
+        XCTAssertTrue(config.usesDraftRepository)
+        config.draftModel = "~/draft"
+        XCTAssertEqual(config.normalized().draftModel, PathText.expandingTilde("~/draft"))
+        XCTAssertFalse(config.usesDraftRepository)
+    }
+
+    func testANamedHomeIsADraftFolderAndTheNameOfNobodyIsNot() {
+        var config = ServerConfiguration.Config()
+        config.draftModel = "~\(NSUserName())/draft"
+        XCTAssertFalse(config.usesDraftRepository)
+        XCTAssertEqual(config.normalized().draftModel, PathText.expandingTilde("~\(NSUserName())/draft"))
+        config.draftModel = "~\(NSUserName())/../Shared"
+        XCTAssertFalse(config.usesDraftRepository)
+        let homes = (NSHomeDirectory() as NSString).deletingLastPathComponent
+        XCTAssertEqual(config.normalized().draftModel, (homes as NSString).appendingPathComponent("Shared"))
+        config.draftModel = "~nobody-by-this-name/draft"
+        XCTAssertTrue(config.usesDraftRepository)
+    }
+
     func testMissingAndUnreadableKeysFallBackToDefaults() throws {
         let defaults = try makeDefaults()
         let stored = """
@@ -198,6 +230,7 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(config.kvFormat, .standard, "an unknown choice falls back")
         XCTAssertEqual(config.activations, .standard, "a saved configuration without the option reads as default")
         XCTAssertEqual(config.cachedStates, .standard, "a saved configuration without the option reads as default")
+        XCTAssertEqual(config.cacheHistorySpacing, "", "a saved configuration without the option reads as default")
         XCTAssertEqual(config.maxConcurrentRequests, "", "a saved configuration without the option reads as default")
         XCTAssertFalse(config.hasSamplingDefaults)
         XCTAssertFalse(config.recalibrateANE)

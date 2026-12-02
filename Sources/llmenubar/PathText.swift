@@ -42,23 +42,26 @@ enum PathText {
 
     /// Store a path independently of the app's current directory.
     static func storingAbsolute(_ path: String) -> String {
-        let normalized = normalizing(path)
-        guard !normalized.isEmpty else { return normalized }
-        let expanded = expandingTilde(normalized)
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        // The home first, so that a `..` after it climbs out of the home.
+        let expanded = expandingTilde(trimmed)
         if expanded.hasPrefix("/") {
             return normalizing(expanded)
         }
         return normalizing(
             (FileManager.default.currentDirectoryPath as NSString)
-                .appendingPathComponent(expanded)
+                .appendingPathComponent(normalizing(expanded))
         )
     }
 
     /// Whether a stored path names a place independent of any working
-    /// directory: it starts at the root or at the home directory.
+    /// directory: it starts at the root, at the home directory, or at the home
+    /// of a user that exists (`~name/…`). A `~name` of nobody is not a path.
     static func isAbsolute(_ path: String) -> Bool {
-        let normalized = normalizing(path)
-        return normalized.hasPrefix("/") || normalized == "~" || normalized.hasPrefix("~/")
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("/") { return true }
+        return trimmed.hasPrefix("~") && expandingTilde(trimmed).hasPrefix("/")
     }
 
     /// Recombine a chosen folder with a file name. The folder comes from a

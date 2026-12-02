@@ -85,12 +85,16 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(config.validationErrors(derived: derived)[.visionProjectorPath])
     }
 
-    func testTheDraftIsARepositoryForHubModelsAndAFolderForLocalFiles() {
+    func testHubModelsAcceptEitherDraftSourceAndLocalModelsRequireAFolder() {
         var config = valid()
         config.draftModel = "owner/draft"
         XCTAssertNil(config.validationErrors()[.draftModel])
-        config.draftModel = "/models/draft"
+        config.draftModel = "bad draft"
         XCTAssertNotNil(config.validationErrors()[.draftModel])
+        config.draftModel = "/models/draft"
+        config.draftRevision = "hidden revision"
+        let inspected = SplashDerivedState(build: splash)
+        XCTAssertEqual(config.validationErrors(derived: inspected), [:])
 
         config.modelSource = .local
         config.modelPath = "/models/m.gguf"
@@ -133,13 +137,13 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertEqual(SettingsPane.containing(.draftRevision), .model)
     }
 
-    func testTheStopGraceIsWholeSecondsUpToFifteen() {
+    func testTheStopGraceAcceptsDurationsUpToFifteenSeconds() {
         var config = valid()
-        for good in ["", "0", "00", "1", "5", "05", "15"] {
+        for good in ["", "0", "00", "+1", "5", "05", "15", "2.5s", ".25m", "1e-3", "off"] {
             config.shutdownTimeout = good
             XCTAssertNil(config.validationErrors()[.shutdownTimeout], good)
         }
-        for bad in ["-1", "+1", "16", "2.5", "10s", "1m", "off", "x"] {
+        for bad in ["-1", "16", "15.001s", "1m", "0s", "0.0", "nan", "inf", "x"] {
             config.shutdownTimeout = bad
             XCTAssertNotNil(config.validationErrors()[.shutdownTimeout], bad)
         }
@@ -163,6 +167,70 @@ final class ConfigurationValidationTests: XCTestCase {
             "--model", "--port", "--host", "--weights", "--draft-revision", "--shutdown-timeout",
         ])
         XCTAssertEqual(config.validationErrors(derived: derived), [:])
+    }
+
+    func testInvalidSavedHistorySpacingOpensCacheSettings() throws {
+        var config = valid()
+        config.cacheHistorySpacing = "3K"
+        let error = try XCTUnwrap(config.firstValidationError())
+        let failure = ServerLaunchFailure(message: "Invalid server configuration: \(error)", source: .manual)
+        XCTAssertEqual(failure.settingsDestination, .cache)
+    }
+
+    func testTheHistorySpacingTakesATokenCountFromFourK() {
+        var config = valid()
+        for good in ["", "4K", "4096", "8k", "8_192", "+8K", "8 K", "４k", "16K", "986K", "1M", "1010000"] {
+            config.cacheHistorySpacing = good
+            XCTAssertNil(config.validationErrors()[.cacheHistorySpacing], good)
+        }
+        for bad in ["0", "4095", "3K", "987K", "1010001", "2M", "auto", "-4K", "8__192", "_8192", "8.5K"] {
+            config.cacheHistorySpacing = bad
+            XCTAssertNotNil(config.validationErrors()[.cacheHistorySpacing], bad)
+        }
+        XCTAssertEqual(SettingsPane.containing(.cacheHistorySpacing), .cache)
+    }
+
+    func testTheHistorySpacingOfSplash175NeedsABuildThatTakesItAndTheSSDCache() {
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.7.4"), serveFlags: ["--model", "--port", "--host"])
+        var config = valid()
+        XCTAssertEqual(config.validationErrors(derived: derived), [:], "the default needs no option")
+
+        config.cacheHistorySpacing = "8K"
+        config.maxCacheDiskWrites = "200G"
+        XCTAssertEqual(Set(config.validationErrors(derived: derived).keys), [.cacheHistorySpacing, .maxCacheDiskWrites])
+
+        config.maxCacheDisk = "0"
+        XCTAssertEqual(config.validationErrors(derived: derived), [:], "with the cache off they are not sent")
+
+        config.maxCacheDisk = ""
+        config.cacheHistorySpacing = "   "
+        config.maxCacheDiskWrites = "   "
+        XCTAssertEqual(config.normalized().validationErrors(derived: derived), [:], "blank values are not sent")
+
+        config.cacheHistorySpacing = "8K"
+        config.maxCacheDiskWrites = "200G"
+        derived.build = SplashBuild(identity: .splash(version: "1.7.5"), serveFlags: [
+            "--model", "--port", "--host", "--max-cache-disk-writes", "--cache-history-spacing",
+        ])
+        XCTAssertEqual(config.validationErrors(derived: derived), [:])
+    }
+
+    func testHiddenSSDCacheSettingsDoNotFailWhileTheCacheIsOff() {
+        var config = valid()
+        config.maxCacheDiskWrites = "auto"
+        config.cacheHistorySpacing = "3K"
+        config.persistentCache = true
+        config.cacheDirectory = "relative/cache"
+        XCTAssertEqual(
+            Set(config.validationErrors().keys),
+            [.maxCacheDiskWrites, .cacheHistorySpacing, .cacheDirectory]
+        )
+
+        for off in ["0", "00"] {
+            config.maxCacheDisk = off
+            XCTAssertEqual(config.validationErrors(), [:], off)
+        }
     }
 
     func testNetworkFields() {
@@ -214,7 +282,7 @@ final class ConfigurationValidationTests: XCTestCase {
         config.servedModelNames = "-gpt"
         XCTAssertNotNil(config.validationErrors()[.servedModelNames])
         config.thinkingEndText = "-- now the answer. </think>"
-        XCTAssertNotNil(config.validationErrors()[.thinkingEndText])
+        XCTAssertNil(config.validationErrors()[.thinkingEndText], "it is sent joined to its option")
         config.thinkingEndText = "Now the answer. </think>"
         XCTAssertNil(config.validationErrors()[.thinkingEndText])
     }

@@ -159,15 +159,15 @@ extension RecentSelections {
             if SplashModel.isModelID(config.huggingFaceModel.trimmingCharacters(in: .whitespaces)) {
                 add(.huggingFaceModel, config.huggingFaceModel)
             }
-            return entries
+        } else {
+            add(.model, config.modelPath)
         }
-        add(.model, config.modelPath)
         // A projector or draft is remembered with the family of its model.
         guard let family = ModelFamily.key(of: config) else { return entries }
-        if !config.languageOnly {
+        if config.modelSource == .local, !config.languageOnly {
             add(.visionProjector, config.visionProjectorPath, family: family)
         }
-        if config.draftModel.hasPrefix("/") || config.draftModel.hasPrefix("~") {
+        if PathText.isAbsolute(config.draftModel) {
             add(.draft, config.draftModel, family: family)
         }
         return entries

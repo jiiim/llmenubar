@@ -220,20 +220,47 @@ final class SplashCommandTests: XCTestCase {
         config.draftRevision = "v1"
         func sent() -> Bool { SplashCommand.arguments(configuration: config).contains("--draft-revision") }
         XCTAssertTrue(sent(), "also with the draft the engine picks")
+        config.draftModel = "~/draft"
+        let args = SplashCommand.arguments(configuration: config)
+        XCTAssertEqual(args.firstIndex(of: "--draft-model").map { args[$0 + 1] }, PathText.expandingTilde("~/draft"))
+        XCTAssertFalse(sent())
+        config.draftModel = "owner/draft"
+        XCTAssertTrue(sent())
         config.modelSource = .local
         config.modelPath = "/models/m.gguf"
         XCTAssertFalse(sent())
     }
 
-    func testZeroIsSentInOneSpelling() {
+    func testAValueThatStartsWithADashIsJoinedToItsOption() {
         var config = base()
-        config.shutdownTimeout = "00"
-        config.maxCacheDisk = "000000"
-        config.maxCacheDiskWrites = "00"
+        config.decodeShare = "-0e0"
         let arguments = SplashCommand.arguments(configuration: config)
-        for option in ["--shutdown-timeout", "--max-cache-disk", "--max-cache-disk-writes"] {
-            XCTAssertEqual(arguments.firstIndex(of: option).map { arguments[$0 + 1] }, "0", option)
+        XCTAssertTrue(arguments.contains("--decode-share=-0e0"))
+        XCTAssertFalse(arguments.contains("--decode-share"))
+    }
+
+    func testTextThatStartsWithADashIsJoinedToItsOption() {
+        var config = base()
+        config.thinkingEndText = "-- answer </think>"
+        XCTAssertTrue(SplashCommand.arguments(configuration: config).contains("--thinking-end-text=-- answer </think>"))
+    }
+
+    func testZeroIsSentInOneSpelling() {
+        var off = base()
+        off.shutdownTimeout = "00"
+        off.maxCacheDisk = "000000"
+        let offArguments = SplashCommand.arguments(configuration: off)
+        for option in ["--shutdown-timeout", "--max-cache-disk"] {
+            XCTAssertEqual(offArguments.firstIndex(of: option).map { offArguments[$0 + 1] }, "0", option)
         }
+
+        var writes = base()
+        writes.maxCacheDiskWrites = "00"
+        let writeArguments = SplashCommand.arguments(configuration: writes)
+        XCTAssertEqual(
+            writeArguments.firstIndex(of: "--max-cache-disk-writes").map { writeArguments[$0 + 1] },
+            "0"
+        )
     }
 
     func testEveryOptionReachesTheCommandInGroupOrder() {
@@ -259,6 +286,7 @@ final class SplashCommandTests: XCTestCase {
         config.activations = .bf16
         config.maxCacheDisk = "16G"
         config.maxCacheDiskWrites = "200G"
+        config.cacheHistorySpacing = "4K"
         config.persistentCache = true
         config.cacheDirectory = "/Volumes/cache/splash"
         config.servedModelNames = "gpt-4o"
@@ -291,6 +319,7 @@ final class SplashCommandTests: XCTestCase {
                 "--weights", "auto", "--kv-format", "bf16", "--state-format", "bf16", "--cached-states", "exact",
                 "--idle-release", "30m", "--disable-ane", "--activations", "bf16",
                 "--max-cache-disk", "16G", "--max-cache-disk-writes", "200G",
+                "--cache-history-spacing", "4K",
                 "--persistent-cache", "--cache-dir", "/Volumes/cache/splash",
                 "--served-model-name", "gpt-4o", "--announce-served-name",
                 "--default-reasoning-effort", "none",
@@ -324,6 +353,26 @@ final class SplashCommandTests: XCTestCase {
         let arguments = SplashCommand.arguments(configuration: config)
         XCTAssertFalse(arguments.contains("--cache-dir"))
         XCTAssertFalse(arguments.contains("--announce-served-name"))
+    }
+
+    func testSSDCacheOptionsAreLeftOffWhileTheSSDCacheIsOff() {
+        var config = base()
+        config.maxCacheDiskWrites = "200G"
+        config.cacheHistorySpacing = "8K"
+        config.persistentCache = true
+        config.cacheDirectory = "/tmp/cache"
+
+        let onArguments = SplashCommand.arguments(configuration: config)
+        for option in ["--max-cache-disk-writes", "--cache-history-spacing", "--persistent-cache", "--cache-dir"] {
+            XCTAssertTrue(onArguments.contains(option), option)
+        }
+        for off in ["0", "00"] {
+            config.maxCacheDisk = off
+            let offArguments = SplashCommand.arguments(configuration: config)
+            for option in ["--max-cache-disk-writes", "--cache-history-spacing", "--persistent-cache", "--cache-dir"] {
+                XCTAssertFalse(offArguments.contains(option), "\(off): \(option)")
+            }
+        }
     }
 
     func testTheHostIsPassedWithoutBrackets() {

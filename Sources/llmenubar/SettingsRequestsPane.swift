@@ -23,7 +23,7 @@ extension SettingsView {
                 .disabled(editor.draft.reasoningEffort == .modelDefault)
                 .help("A request that sets its own effort keeps it, unless this is Every request.")
                 if editor.draft.reasoningEffort != .modelDefault, editor.draft.reasoningScope == .everyRequest {
-                    Text("Every request thinks at this effort, whatever the client asks. Off stops thinking for clients that ask for it on every turn. A model that decides for itself whether to think, such as Flint or Inkling, does not start with this.")
+                    Text("Every request thinks at this effort, whatever the client asks. Off stops thinking for clients that ask for it on every turn. A model that decides for itself whether to think, such as Flint, does not start with this.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -73,7 +73,7 @@ extension SettingsView {
                     text: $editor.draft.shutdownTimeout,
                     field: .shutdownTimeout,
                     prompt: "5",
-                    note: "How long running requests get to finish when the engine stops, from 0 to 15. 0 ends them at once."
+                    note: "How long running requests get to finish, up to 15 seconds. 0 or off stops immediately."
                 )
                 textRow(
                     "Requests at once",

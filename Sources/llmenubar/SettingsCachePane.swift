@@ -28,6 +28,13 @@ extension SettingsView {
                         prompt: "No limit",
                         note: "The most the cache writes in a day, such as 200G, to spare the SSD."
                     )
+                    textRow(
+                        "Earlier turns",
+                        text: $editor.draft.cacheHistorySpacing,
+                        field: .cacheHistorySpacing,
+                        prompt: "8K",
+                        note: "How many tokens apart the cache keeps the points of earlier turns, from 4K to 1010000. Editing or retrying a turn recomputes from the nearest point, at most about this many tokens. A smaller spacing recomputes less and writes more to the SSD."
+                    )
                 }
             }
 

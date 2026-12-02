@@ -486,8 +486,9 @@ struct SettingsView: View {
     /// that has yet to be created falls back to its nearest existing parent
     /// rather than dropping the user somewhere unrelated.
     func panelStartDirectory(for field: SettingsPathField) -> URL? {
+        // A draft may hold a repository ID, which is no place on this Mac.
+        guard PathText.isAbsolute(storedPath(for: field)) else { return nil }
         let current = PathText.expandingTilde(storedPath(for: field))
-        guard !current.isEmpty else { return nil }
         var candidate = field.choosesDirectory
             ? current
             : (current as NSString).deletingLastPathComponent

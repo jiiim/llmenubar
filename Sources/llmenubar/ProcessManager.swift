@@ -202,7 +202,7 @@ final class ProcessManager {
         // The SSD cache holds prompt text and model state. Splash creates its
         // default location itself; a folder the user chose is created here so
         // it is owner-only rather than whatever umask Splash runs with.
-        if configuration.persistentCache, !configuration.cacheDirectory.isEmpty {
+        if configuration.usesSSDCache, configuration.persistentCache, !configuration.cacheDirectory.isEmpty {
             ServerLogSession.createOwnerOnlyDirectory(
                 PathText.expandingTilde(configuration.cacheDirectory),
                 fm: fm

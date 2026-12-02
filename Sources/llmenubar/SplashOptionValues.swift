@@ -74,17 +74,15 @@ enum SplashOptionValues {
         let units: [Character: Double] = ["s": 1, "m": 60, "h": 3_600]
         let multiplier = units[last]
         let numeric = multiplier == nil ? trimmed : String(trimmed.dropLast())
-        guard isPlainNumber(numeric, allowingFraction: true),
-              let value = Double(numeric)
-        else { return nil }
+        guard let value = pythonFloat(numeric) else { return nil }
         let result = value * (multiplier ?? 1)
         return result.isFinite && result > 0 ? result : nil
     }
 
-    /// The stop grace the app offers for `--shutdown-timeout`: whole seconds up
-    /// to 15, the most Splash takes.
+    /// Splash drains running requests for up to 15 seconds. Zero or off stops immediately.
     static func isShutdownTimeout(_ text: String) -> Bool {
-        wholeNumber(text).map { $0 <= 15 } ?? false
+        if text.trimmingCharacters(in: .whitespaces).lowercased() == "off" || wholeNumber(text) == 0 { return true }
+        return seconds(text).map { $0 <= 15 } ?? false
     }
 
     /// A whole number in its one spelling, for the options where Splash takes
@@ -109,12 +107,19 @@ enum SplashOptionValues {
             normalized.removeLast()
             multiplier = 1_000_000
         }
-        guard !normalized.isEmpty, normalized.allSatisfy({ $0.isASCII && $0.isNumber }),
-              let value = Int(normalized)
-        else { return nil }
+        guard let value = pythonInteger(normalized) else { return nil }
         let (tokens, overflow) = value.multipliedReportingOverflow(by: multiplier)
         guard !overflow, (1...maximumContextTokens).contains(tokens) else { return nil }
         return tokens
+    }
+
+    /// The smallest spacing Splash takes for `--cache-history-spacing`.
+    static let minimumCacheHistorySpacing = 4 * 1_024
+
+    /// The tokens between the points the SSD cache writes for earlier turns:
+    /// a token count from 4K up to 1010000.
+    static func cacheHistorySpacing(_ text: String) -> Int? {
+        contextTokens(text).flatMap { $0 >= minimumCacheHistorySpacing ? $0 : nil }
     }
 
     // MARK: Whole numbers and decimals
@@ -126,11 +131,12 @@ enum SplashOptionValues {
     }
 
     static func nonnegativeDecimal(_ text: String) -> Double? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard isPlainNumber(trimmed, allowingFraction: true),
-              let value = Double(trimmed), value.isFinite
-        else { return nil }
-        return value
+        pythonFloat(text).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+    }
+
+    /// A count Splash reads with Python's `int`, from zero up.
+    static func nonnegativeInteger(_ text: String) -> Int? {
+        pythonInteger(text).flatMap { $0 >= 0 ? $0 : nil }
     }
 
     static let imagePixelRange = 65_536...4_194_304
@@ -243,7 +249,8 @@ enum SplashOptionValues {
             negative = first == "-"
             rest = rest.dropFirst()
         }
-        guard let digits = asciiDigits(rest) else { return nil }
+        // Python refuses more than 4300 digits.
+        guard let digits = asciiDigits(rest), digits.count <= 4_300 else { return nil }
         guard let magnitude = Int(digits) else { return negative ? Int.min : Int.max }
         return negative ? -magnitude : magnitude
     }

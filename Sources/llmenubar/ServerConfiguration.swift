@@ -140,7 +140,7 @@ final class ServerConfiguration {
         var localModelName = ""
         /// A GGUF vision projector, for a model loaded from local files.
         var visionProjectorPath = ""
-        /// A DFlash2 draft: a folder for local files, a repository otherwise.
+        /// A DFlash2 draft: a local folder or, for a Hub model, a repository ID.
         var draftModel = ""
         var revision = ""
         /// The draft repository's branch, tag or commit, for a Hugging Face
@@ -185,6 +185,9 @@ final class ServerConfiguration {
         // SSD cache.
         var maxCacheDisk = ""
         var maxCacheDiskWrites = ""
+        /// How far apart the SSD cache writes the points of a conversation's
+        /// earlier turns.
+        var cacheHistorySpacing = ""
         var persistentCache = false
         var cacheDirectory = ""
 
@@ -605,11 +608,19 @@ enum ConfigurationLimits {
 extension ServerConfiguration.Config {
     var hasSplash: Bool { !splashPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    var usesDraftRepository: Bool { modelSource == .huggingFace && !PathText.isAbsolute(draftModel) }
+
     var hasModel: Bool {
         switch modelSource {
         case .huggingFace: return !huggingFaceModel.isEmpty
         case .local: return !modelPath.isEmpty
         }
+    }
+
+    /// Whether the SSD cache is on. Settings hides the cache's other controls
+    /// while it is off, and Splash refuses them with `--max-cache-disk 0`.
+    var usesSSDCache: Bool {
+        SplashOptionValues.plainWholeNumber(maxCacheDisk) != "0"
     }
 
     /// Trim text and give every stored path one spelling. Applied to whatever
@@ -635,7 +646,7 @@ extension ServerConfiguration.Config {
             .joined(separator: "\n")
         config.visionProjectorPath = path(visionProjectorPath)
         let draft = trimmed(draftModel)
-        config.draftModel = draft.hasPrefix("/") || draft.hasPrefix("~") ? path(draft) : draft
+        config.draftModel = PathText.isAbsolute(draft) ? path(draft) : draft
         config.revision = trimmed(revision)
         config.draftRevision = trimmed(draftRevision)
         config.host = trimmed(host)
@@ -649,6 +660,7 @@ extension ServerConfiguration.Config {
         config.idleRelease = trimmed(idleRelease)
         config.maxCacheDisk = SplashOptionValues.plainWholeNumber(trimmed(maxCacheDisk))
         config.maxCacheDiskWrites = SplashOptionValues.plainWholeNumber(trimmed(maxCacheDiskWrites))
+        config.cacheHistorySpacing = trimmed(cacheHistorySpacing)
         config.cacheDirectory = path(cacheDirectory)
         config.chatTemplatePath = path(chatTemplatePath)
         config.modelCacheDirectory = path(modelCacheDirectory)
@@ -735,6 +747,7 @@ extension ServerConfiguration.Config {
         recalibrateANE = c.value(.recalibrateANE, d.recalibrateANE)
         maxCacheDisk = c.value(.maxCacheDisk, d.maxCacheDisk)
         maxCacheDiskWrites = c.value(.maxCacheDiskWrites, d.maxCacheDiskWrites)
+        cacheHistorySpacing = c.value(.cacheHistorySpacing, d.cacheHistorySpacing)
         persistentCache = c.value(.persistentCache, d.persistentCache)
         cacheDirectory = c.value(.cacheDirectory, d.cacheDirectory)
         servedModelNames = c.value(.servedModelNames, d.servedModelNames)

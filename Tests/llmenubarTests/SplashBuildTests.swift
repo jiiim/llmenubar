@@ -200,6 +200,11 @@ final class SplashBuildTests: XCTestCase {
 
         config.languageOnly = true
         XCTAssertNil(SplashDerivedState.compute(for: config).visionProjectorIssue)
+
+        config.modelSource = .huggingFace
+        XCTAssertNotNil(config.validationErrors(derived: .compute(for: config))[.draftModel])
+        config.draftModel = directory.path
+        XCTAssertNil(config.validationErrors(derived: .compute(for: config))[.draftModel])
     }
 
     func testOnlyAnEngineWithTheOptionStoresCachedStatesApart() {
