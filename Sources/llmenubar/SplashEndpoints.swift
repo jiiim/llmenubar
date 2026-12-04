@@ -40,12 +40,14 @@ struct SplashEndpoints: Equatable, Sendable {
 
 /// The context window the Qwen families are built with, in tokens: 256K,
 /// where K is 1024. Splash serves up to it without YaRN. Inkling-2-Mini has
-/// a window of its own, `inklingTokens`.
+/// a window of its own, `inklingTokens`, and so has Qwen4, `qwen4Tokens`.
 enum NativeContextWindow {
     static let tokens = 262_144
     /// Inkling-2-Mini's window, 1024K, and the most Splash serves of it.
     static let inklingTokens = 1_048_576
     static let inklingServedTokens = 1_010_000
+    /// Qwen4's window, 1024K. Splash 1.7.6 added Qwen4-35B-A3B.
+    static let qwen4Tokens = 1_048_576
 
     /// `262,144 tokens (256K)`, with commas in every locale.
     static var description: String { description(of: tokens) }
@@ -68,10 +70,13 @@ enum NativeContextWindow {
 
     /// What the Context length setting says of the window of the model
     /// `config` serves.
-    static func note(for config: ServerConfiguration.Config) -> String {
+    static func note(for config: ServerConfiguration.Config, derived: SplashDerivedState = .uninspected) -> String {
         let units = "Tokens, with K for 1024 or M for a million, such as 100K or 1M."
-        if ModelFamily.isInkling(config) {
+        if ModelFamily.isInkling(config, localIdentity: derived.localModelIdentity) {
             return "\(units) The native window is \(description(of: inklingTokens)), and the engine serves up to \(grouped(inklingServedTokens)) of them. Auto serves as much as memory holds."
+        }
+        if ModelFamily.isQwen4(config, localIdentity: derived.localModelIdentity) {
+            return "\(units) The native window is \(description(of: qwen4Tokens)). Auto serves as much as memory holds."
         }
         return "\(units) The native window is \(description). Past it the engine turns on YaRN, which changes answers at every length. Auto serves the native window when memory holds it, and otherwise as much as memory holds."
     }

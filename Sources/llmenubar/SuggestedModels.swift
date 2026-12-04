@@ -24,6 +24,10 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     /// The first Splash release that serves this model; the suggestion is
     /// hidden for an older or unknown engine.
     var minimumSplash: SplashVersion?
+    /// The first Splash release that has a better model for this one's
+    /// place; the suggestion is hidden from it on. An engine whose release is
+    /// not known is offered it.
+    var replacedIn: SplashVersion?
 
     var id: String { modelID }
 
@@ -41,29 +45,38 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
 
     static let flashNext = "Qwen3.8 Flash Next"
     static let dense27B = "Qwen3.8 27B"
+    static let qwen4 = "Qwen4-35B-A3B"
     static let inklingMini = "Inkling-2-Mini"
     /// Splash 1.7.2 added Inkling-2-Mini, text only.
     static let inklingRelease = SplashVersion(1, 7, 2)
     /// Splash 1.7.3 added its images and suggests it to 24 GB Macs.
     static let inklingVisionRelease = SplashVersion(1, 7, 3)
+    /// Splash 1.7.6 added Qwen4-35B-A3B.
+    static let qwen4Release = SplashVersion(1, 7, 6)
 
     // Sizes are the sum of each variant's files on Hugging Face. Each model
-    // leaves its tier at least a tenth over its size for the context and
-    // macOS. Splash refuses a GGUF that is mostly unquantized, so BF16 is
-    // never offered and the 256 GB model is also the best for 512 GB. Each
-    // group has one model for each of its tiers; Inkling-2-Mini's largest
+    // but Qwen4-35B-A3B leaves its tier at least a tenth over its size for
+    // the context and macOS. Splash refuses a GGUF that is mostly
+    // unquantized, so BF16 is never offered and the 256 GB model is also the
+    // best for 512 GB. Each group has one model for each of its tiers; Inkling-2-Mini's largest
     // GGUF, UD-Q8_K_XL, is also the best for every Mac above 48 GB. Splash
     // 1.7.3 suggests Inkling-2-Mini's UD-IQ3_XXS to 24 GB Macs, which 1.7.2
-    // had not measured, and UD-Q4_K_M from 36 GB.
+    // had not measured, and UD-Q4_K_M from 36 GB. Qwen4-35B-A3B's UD-Q4_K_M
+    // is Splash 1.7.6's suggestion for every Mac from 24 GB, though the file
+    // is larger than that memory: the engine streams its experts and its
+    // 11.5 GB PLE table from the SSD. From Splash 1.7.6 it is the one Qwen model for the Macs below
+    // Flash Next's 96 GB; an older engine, or one whose release is not
+    // known, is offered the Qwen3.8 27B models it served best instead.
     static let all: [SuggestedModel] = [
         .init(group: qwen, family: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", variant: "Q8_0", sizeGiB: 185.6, memoryTierGiB: 256),
         .init(group: qwen, family: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", variant: "UD-Q6_K_XL", sizeGiB: 157.5, memoryTierGiB: 192),
         .init(group: qwen, family: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", variant: "UD-Q4_K_XL", sizeGiB: 103.7, memoryTierGiB: 128),
         .init(group: qwen, family: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", variant: "UD-IQ3_XXS", sizeGiB: 77.9, memoryTierGiB: 96),
-        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q8_K_XL", sizeGiB: 29.3, memoryTierGiB: 64),
-        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q6_K", sizeGiB: 20.5, memoryTierGiB: 48),
-        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q4_K_M", sizeGiB: 15.4, memoryTierGiB: 32),
-        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-IQ3_XXS", sizeGiB: 10.2, memoryTierGiB: 24),
+        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q8_K_XL", sizeGiB: 29.3, memoryTierGiB: 64, replacedIn: qwen4Release),
+        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q6_K", sizeGiB: 20.5, memoryTierGiB: 48, replacedIn: qwen4Release),
+        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q4_K_M", sizeGiB: 15.4, memoryTierGiB: 32, replacedIn: qwen4Release),
+        .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-IQ3_XXS", sizeGiB: 10.2, memoryTierGiB: 24, replacedIn: qwen4Release),
+        .init(group: qwen, family: qwen4, repository: "unsloth/Qwen4-35B-A3B-GGUF", variant: "UD-Q4_K_M", sizeGiB: 32.77, memoryTierGiB: 24, minimumSplash: qwen4Release),
         .init(group: inkling, family: inklingMini, repository: "unsloth/Inkling-2-Mini-GGUF", variant: "UD-Q8_K_XL", sizeGiB: 21.3, memoryTierGiB: 48, minimumSplash: inklingRelease),
         .init(group: inkling, family: inklingMini, repository: "unsloth/Inkling-2-Mini-GGUF", variant: "UD-Q4_K_M", sizeGiB: 15.47, memoryTierGiB: 36, minimumSplash: inklingRelease),
         .init(group: inkling, family: inklingMini, repository: "unsloth/Inkling-2-Mini-GGUF", variant: "UD-IQ3_XXS", sizeGiB: 10.86, memoryTierGiB: 24, minimumSplash: inklingVisionRelease),
@@ -71,7 +84,8 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
 
     /// The suggestions for a Mac with `physicalMemory` bytes and the engine
     /// `build`, the one for its own memory size first. A model the engine is
-    /// too old for, or may be too old for, is left out.
+    /// too old for, or may be too old for, is left out, and so is one the
+    /// engine has a better model for.
     static func available(
         physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory,
         build: SplashBuild
@@ -80,6 +94,7 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
         return all.filter { model in
             Double(model.memoryTierGiB) <= gibibytes + 0.5
                 && (model.minimumSplash.map { build.isAtLeast($0) } ?? true)
+                && !(model.replacedIn.map { build.isAtLeast($0) } ?? false)
         }
     }
 

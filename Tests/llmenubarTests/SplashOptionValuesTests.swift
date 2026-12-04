@@ -43,8 +43,32 @@ final class SplashOptionValuesTests: XCTestCase {
         XCTAssertEqual(SplashOptionValues.contextTokens("1M"), 1_000_000)
         XCTAssertEqual(SplashOptionValues.contextTokens("262144"), 262_144)
         XCTAssertEqual(SplashOptionValues.contextTokens("1010000"), 1_010_000)
-        for text in ["", "0", "1010001", "1011K", "2M", "K", "1.5K", "-1", "auto", "99999999999999999999"] {
+        for text in ["", "0", "1048577", "1025K", "2M", "K", "1.5K", "-1", "auto", "99999999999999999999"] {
             XCTAssertNil(SplashOptionValues.contextTokens(text), text)
+        }
+    }
+
+    func testTheContextCeilingIsThatOfTheEngine() {
+        func build(_ version: String) -> SplashBuild { SplashBuild(identity: .splash(version: version), serveFlags: []) }
+        let raised = ["1.7.6", "1.7.7", "1.8.0", "2.0.0", "1.7.6-2-g705ad7ac"].map(build)
+        let earlier = ["1.6.1", "1.7.0", "1.7.5", "1.7.5-9-g705ad7ac"].map(build)
+        let unknown: [SplashBuild] = [.unknown, build("source checkout"), SplashBuild(identity: .notSplash, serveFlags: [])]
+        for engine in raised + unknown {
+            XCTAssertEqual(SplashOptionValues.maximumContextTokens(for: engine), 1_048_576)
+            XCTAssertEqual(SplashOptionValues.contextTokens("1024K", maximum: SplashOptionValues.maximumContextTokens(for: engine)), 1_048_576)
+            XCTAssertEqual(SplashOptionValues.contextTokens("1048576", maximum: SplashOptionValues.maximumContextTokens(for: engine)), 1_048_576)
+            XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("987K", maximum: SplashOptionValues.maximumContextTokens(for: engine)), 1_010_688)
+            XCTAssertNil(SplashOptionValues.contextTokens("1048577", maximum: SplashOptionValues.maximumContextTokens(for: engine)))
+            XCTAssertNil(SplashOptionValues.cacheHistorySpacing("2M", maximum: SplashOptionValues.maximumContextTokens(for: engine)))
+        }
+        for engine in earlier {
+            XCTAssertEqual(SplashOptionValues.maximumContextTokens(for: engine), 1_010_000)
+            XCTAssertEqual(SplashOptionValues.contextTokens("1010000", maximum: SplashOptionValues.maximumContextTokens(for: engine)), 1_010_000)
+            XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("986K", maximum: SplashOptionValues.maximumContextTokens(for: engine)), 1_009_664)
+            for text in ["987K", "1010001", "1024K", "1048576"] {
+                XCTAssertNil(SplashOptionValues.contextTokens(text, maximum: SplashOptionValues.maximumContextTokens(for: engine)), text)
+                XCTAssertNil(SplashOptionValues.cacheHistorySpacing(text, maximum: SplashOptionValues.maximumContextTokens(for: engine)), text)
+            }
         }
     }
 
@@ -56,7 +80,8 @@ final class SplashOptionValuesTests: XCTestCase {
         XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("986K"), 1_009_664)
         XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("1M"), 1_000_000)
         XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("1010000"), 1_010_000)
-        for text in ["", "0", "4095", "3K", "987K", "1010001", "2M", "K", "1.5K", "-4K", "auto",
+        XCTAssertEqual(SplashOptionValues.cacheHistorySpacing("1048576"), 1_048_576)
+        for text in ["", "0", "4095", "3K", "1048577", "2M", "K", "1.5K", "-4K", "auto",
                      "99999999999999999999"] {
             XCTAssertNil(SplashOptionValues.cacheHistorySpacing(text), text)
         }

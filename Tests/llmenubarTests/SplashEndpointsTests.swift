@@ -54,6 +54,26 @@ final class SplashEndpointsTests: XCTestCase {
         XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576"))
     }
 
+    func testTheContextNoteNamesTheMillionTokenWindowOfQwen4() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        let hub = NativeContextWindow.note(for: config)
+        XCTAssertTrue(hub.contains("1,048,576 tokens (1024K)"), hub)
+        XCTAssertFalse(hub.contains("262,144"), hub)
+        XCTAssertFalse(hub.contains("YaRN"), hub)
+
+        config.huggingFaceModel = "mlx-community/Qwen4-35B-A3B-4bit"
+        XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576"))
+
+        config.modelSource = .local
+        config.modelPath = "/models/Qwen4-35B-A3B-UD-IQ2_M.gguf"
+        XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576"))
+
+        config.modelSource = .huggingFace
+        config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        XCTAssertTrue(NativeContextWindow.note(for: config).contains("262,144 tokens (256K)"))
+    }
+
     func testTheLogDefaultsToTenMegabytes() {
         XCTAssertEqual(ServerConfiguration.Config().logMaxSizeMB, 10)
     }

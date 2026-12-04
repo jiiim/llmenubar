@@ -9,20 +9,20 @@ final class SuggestedModelsTests: XCTestCase {
     private func build(_ version: String) -> SplashBuild {
         SplashBuild(identity: .splash(version: version), serveFlags: [])
     }
-    private let current = SplashBuild(identity: .splash(version: "1.7.4"), serveFlags: [])
+    private let current = SplashBuild(identity: .splash(version: "1.7.6"), serveFlags: [])
 
     func testNothingIsSuggestedBelow24GB() {
         XCTAssertTrue(SuggestedModel.available(physicalMemory: gib(16), build: current).isEmpty)
     }
 
-    func testEachSectionHasOneModelForEachMemorySizeUpToTheMacsOwn() {
+    func testOnSplash176EachSectionHasItsModelsForTheMemorySizesUpToTheMacsOwn() {
         let expected: [(memory: UInt64, qwen: [String], inkling: [String])] = [
-            (24, ["UD-IQ3_XXS"], ["UD-IQ3_XXS"]),
-            (32, ["UD-Q4_K_M", "UD-IQ3_XXS"], ["UD-IQ3_XXS"]),
-            (36, ["UD-Q4_K_M", "UD-IQ3_XXS"], ["UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (48, ["UD-Q6_K", "UD-Q4_K_M", "UD-IQ3_XXS"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (64, ["UD-Q8_K_XL", "UD-Q6_K", "UD-Q4_K_M", "UD-IQ3_XXS"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (96, ["UD-IQ3_XXS", "UD-Q8_K_XL", "UD-Q6_K", "UD-Q4_K_M", "UD-IQ3_XXS"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (24, ["UD-Q4_K_M"], ["UD-IQ3_XXS"]),
+            (32, ["UD-Q4_K_M"], ["UD-IQ3_XXS"]),
+            (36, ["UD-Q4_K_M"], ["UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (48, ["UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (64, ["UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (96, ["UD-IQ3_XXS", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
         ]
         for (memory, qwen, inkling) in expected {
             let sections = SuggestedModel.sections(physicalMemory: gib(memory), build: current)
@@ -69,6 +69,51 @@ final class SuggestedModelsTests: XCTestCase {
         XCTAssertEqual(titles(.unknown), ["Qwen"])
         XCTAssertEqual(titles(SplashBuild(identity: .notSplash, serveFlags: [])), ["Qwen"])
         XCTAssertEqual(titles(build("source checkout")), ["Qwen"])
+    }
+
+    func testEnginesBeforeSplash176AreOfferedTheQwen3827BModelsOfEveryTier() {
+        let expected: [(memory: UInt64, qwen: [String])] = [
+            (24, ["UD-IQ3_XXS"]),
+            (32, ["UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (48, ["UD-Q6_K", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (64, ["UD-Q8_K_XL", "UD-Q6_K", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (96, ["UD-IQ3_XXS", "UD-Q8_K_XL", "UD-Q6_K", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+        ]
+        let builds = [build("1.6.1"), build("1.7.0"), build("1.7.5"), build("1.7.5-9-g705ad7ac"), .unknown,
+                      build("source checkout"), SplashBuild(identity: .notSplash, serveFlags: [])]
+        for engine in builds {
+            for (memory, qwen) in expected {
+                let models = SuggestedModel.sections(physicalMemory: gib(memory), build: engine)
+                    .first { $0.title == "Qwen" }?.models ?? []
+                XCTAssertEqual(models.map(\.variant), qwen, "\(engine.version.map(String.init(describing:)) ?? "unknown"), \(memory) GB")
+                XCTAssertFalse(models.contains { $0.family == SuggestedModel.qwen4 })
+            }
+        }
+        XCTAssertEqual(
+            SuggestedModel.all.filter { $0.family == SuggestedModel.dense27B }.map(\.modelID),
+            ["Q8_K_XL", "Q6_K", "Q4_K_M", "IQ3_XXS"].map { "unsloth/Qwen3.8-27B-GGUF:UD-\($0)" }
+        )
+    }
+
+    func testQwen4ReplacesTheDenseQwenModelsFromSplash176() {
+        func qwen(_ version: String, _ memory: UInt64) -> [String] {
+            SuggestedModel.sections(physicalMemory: gib(memory), build: build(version))
+                .first { $0.title == "Qwen" }?.models.map(\.modelID) ?? []
+        }
+        for memory: UInt64 in [24, 32, 48, 64] {
+            XCTAssertEqual(qwen("1.7.6", memory), ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"], "\(memory) GB")
+            XCTAssertFalse(qwen("1.7.5", memory).contains { $0.contains("Qwen4") }, "\(memory) GB")
+            XCTAssertFalse(qwen("1.7.6", memory).contains { $0.contains("Qwen3.8-27B") }, "\(memory) GB")
+        }
+        XCTAssertEqual(
+            qwen("1.7.6", 96),
+            ["unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS", "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"]
+        )
+        XCTAssertEqual(qwen("1.7.5", 96).first, "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS")
+        XCTAssertEqual(qwen("1.7.5", 96).count, 5)
+        XCTAssertEqual(qwen("1.7.6-2-g705ad7ac", 24), ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"])
+        XCTAssertEqual(qwen("1.7.5-9-g705ad7ac", 24), ["unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS"])
+        XCTAssertEqual(SuggestedModel.qwen4Release, SplashVersion(1, 7, 6))
     }
 
     func testTheSmallestInklingQuantNeedsSplash173() {
@@ -128,14 +173,16 @@ final class SuggestedModelsTests: XCTestCase {
     }
 
     func testEveryModelFitsInTheMemoryItsTierGives() {
-        for model in SuggestedModel.all {
+        // Qwen4-35B-A3B's experts stream from the SSD, so its file may be
+        // larger than the memory of its tier.
+        for model in SuggestedModel.all where model.family != SuggestedModel.qwen4 {
             XCTAssertLessThan(model.sizeGiB * 1.1, Double(model.memoryTierGiB), model.modelID)
         }
     }
 
     func testEachModelIsInTheSectionOfItsRepository() {
         let prefixes = [
-            SuggestedModel.qwen: "unsloth/Qwen3.8-",
+            SuggestedModel.qwen: "unsloth/Qwen",
             SuggestedModel.inkling: "unsloth/Inkling-2-Mini-GGUF",
         ]
         for model in SuggestedModel.all {
@@ -147,9 +194,13 @@ final class SuggestedModelsTests: XCTestCase {
         }
     }
 
-    func testOnlyInklingNeedsAnEngineNewerThanTheOthers() {
+    func testOnlyInklingAndQwen4NeedAnEngineNewerThanTheOthers() {
         for model in SuggestedModel.all {
-            XCTAssertEqual(model.minimumSplash != nil, model.group == SuggestedModel.inkling, model.modelID)
+            XCTAssertEqual(
+                model.minimumSplash != nil,
+                model.group == SuggestedModel.inkling || model.family == SuggestedModel.qwen4,
+                model.modelID
+            )
         }
         XCTAssertEqual(SuggestedModel.inklingRelease, SplashVersion(1, 7, 2))
         XCTAssertEqual(SuggestedModel.inklingVisionRelease, SplashVersion(1, 7, 3))
@@ -168,6 +219,10 @@ final class SuggestedModelsTests: XCTestCase {
         XCTAssertEqual(
             SuggestedModel.all.first { $0.family == SuggestedModel.inklingMini && $0.variant == "UD-Q4_K_M" }?.menuTitle,
             "36 GB Mac: Inkling-2-Mini, UD-Q4_K_M, 15 GB"
+        )
+        XCTAssertEqual(
+            SuggestedModel.all.first { $0.family == SuggestedModel.qwen4 }?.menuTitle,
+            "24 GB Mac: Qwen4-35B-A3B, UD-Q4_K_M, 33 GB"
         )
     }
 }

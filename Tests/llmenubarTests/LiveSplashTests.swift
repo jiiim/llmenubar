@@ -338,15 +338,30 @@ final class LiveSplashTests: XCTestCase {
             return !output.contains("cannot resolve")
         }
 
+        let derived = SplashDerivedState.compute(for: base)
+        let raised = derived.build.isAtLeast(SplashOptionValues.raisedMaximumRelease)
         for (text, refused) in [("4K", false), ("4096", false), ("8k", false), ("16K", false),
                                 ("8_192", false), ("+8K", false), ("４k", false), ("8__192", true),
                                 ("986K", false), ("1M", false), ("1010000", false),
-                                ("0", true), ("4095", true), ("3K", true), ("987K", true),
-                                ("1010001", true), ("2M", true), ("8.5K", true), ("auto", true)] {
+                                ("0", true), ("4095", true), ("3K", true), ("987K", !raised),
+                                ("1010001", !raised), ("1024K", !raised), ("1048576", !raised),
+                                ("1048577", true), ("2M", true), ("8.5K", true), ("auto", true)] {
             var config = base
             config.cacheHistorySpacing = text
-            XCTAssertEqual(config.validationErrors()[.cacheHistorySpacing] != nil, refused, "the app, history spacing \(text)")
+            XCTAssertEqual(config.validationErrors(derived: derived)[.cacheHistorySpacing] != nil, refused, "the app, history spacing \(text)")
             XCTAssertEqual(try engineRefuses(config), refused, "Splash, history spacing \(text)")
+        }
+
+        for (text, refused) in [("100K", false), ("1M", false), ("1010000", false), ("1024K", !raised), ("1048576", !raised),
+                                ("1048577", true), ("2M", true)] {
+            var config = base
+            config.maxContext = text
+            // The engine checks the argument, then each model's own limit; the
+            // app knows Qwen4-35B-A3B's 1,048,576 and the 1,010,000 of the others.
+            var qwen4 = config
+            qwen4.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+            XCTAssertEqual(qwen4.validationErrors(derived: derived)[.maxContext] != nil, refused, "the app, context \(text)")
+            XCTAssertEqual(try engineRefuses(config), refused, "Splash, context \(text)")
         }
 
         var localDraft = base

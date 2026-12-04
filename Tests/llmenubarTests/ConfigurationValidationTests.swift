@@ -183,11 +183,53 @@ final class ConfigurationValidationTests: XCTestCase {
             config.cacheHistorySpacing = good
             XCTAssertNil(config.validationErrors()[.cacheHistorySpacing], good)
         }
-        for bad in ["0", "4095", "3K", "987K", "1010001", "2M", "auto", "-4K", "8__192", "_8192", "8.5K"] {
+        for bad in ["0", "4095", "3K", "1048577", "2M", "auto", "-4K", "8__192", "_8192", "8.5K"] {
             config.cacheHistorySpacing = bad
             XCTAssertNotNil(config.validationErrors()[.cacheHistorySpacing], bad)
         }
         XCTAssertEqual(SettingsPane.containing(.cacheHistorySpacing), .cache)
+    }
+
+    func testTheContextAndSpacingCeilingFollowsTheEngineAndTheModel() {
+        func derived(_ version: String) -> SplashDerivedState {
+            var state = SplashDerivedState()
+            state.build = SplashBuild(identity: .splash(version: version), serveFlags: [])
+            return state
+        }
+        // The history spacing takes what the engine does, whatever the model.
+        for model in ["unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"] {
+            var config = valid()
+            config.huggingFaceModel = model
+            for (version, accepted, refused, limit) in [("1.7.6", ["1024K", "1048576", "987K"], ["1048577", "2M"], "1048576"),
+                                                        ("1.7.5", ["986K", "1010000"], ["987K", "1010001", "1024K"], "1010000")] {
+                for text in accepted {
+                    config.cacheHistorySpacing = text
+                    XCTAssertNil(config.validationErrors(derived: derived(version))[.cacheHistorySpacing], "\(text) on \(version)")
+                }
+                for text in refused {
+                    config.cacheHistorySpacing = text
+                    let message = config.validationErrors(derived: derived(version))[.cacheHistorySpacing]
+                    XCTAssertTrue(message?.contains("to \(limit) tokens") == true, "\(text) on \(version): \(String(describing: message))")
+                }
+            }
+        }
+        // The context takes what the model serves: Splash 1.7.6 refuses 1024K
+        // of Qwen3.8-27B at the start.
+        var qwen4 = valid()
+        qwen4.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        var other = valid()
+        other.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        for text in ["1024K", "1048576"] {
+            qwen4.maxContext = text
+            other.maxContext = text
+            XCTAssertNil(qwen4.validationErrors(derived: derived("1.7.6"))[.maxContext], text)
+            XCTAssertTrue(other.validationErrors(derived: derived("1.7.6"))[.maxContext]?.contains("up to 1010000 ") == true, text)
+            XCTAssertTrue(qwen4.validationErrors(derived: derived("1.7.5"))[.maxContext]?.contains("up to 1010000 ") == true, text)
+        }
+        qwen4.maxContext = "1048577"
+        XCTAssertTrue(qwen4.validationErrors(derived: derived("1.7.6"))[.maxContext]?.contains("up to 1048576 ") == true)
+        other.maxContext = "1010000"
+        XCTAssertNil(other.validationErrors(derived: derived("1.7.6"))[.maxContext])
     }
 
     func testTheHistorySpacingOfSplash175NeedsABuildThatTakesItAndTheSSDCache() {

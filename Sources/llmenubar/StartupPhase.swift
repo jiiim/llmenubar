@@ -18,11 +18,18 @@ enum StartupPhase: Equatable, Sendable {
         var repository: String?
         /// The size Splash reported for what it has to fetch.
         var totalBytes: Int64?
-        /// What the cache folder holds of it so far; nil until measured.
+        /// What has arrived: Splash's own count where it logs one (1.7.6
+        /// and later), else what the cache folder holds; nil until known.
         var receivedBytes: Int64?
+        /// The percentage Splash logged, which its gigabyte figures, rounded
+        /// to two decimals, can give a point off.
+        var loggedPercent: Int?
 
-        /// 0 to 100, once some of it has arrived.
+        /// 1 to 100, once some of it has arrived.
         var percent: Int? {
+            // Splash's own figure stands even where its gigabytes round to 0.
+            // A logged 0% is no progress, whatever the rounded figures say.
+            if let loggedPercent { return loggedPercent > 0 ? min(100, loggedPercent) : nil }
             guard let totalBytes, totalBytes > 0, let receivedBytes, receivedBytes > 0 else { return nil }
             return min(100, Int(Double(receivedBytes) / Double(totalBytes) * 100))
         }
@@ -44,8 +51,12 @@ enum StartupPhase: Equatable, Sendable {
             return value >= 10 ? String(Int(value.rounded())) : String(format: "%.1f", value)
         }
         guard let total = download.totalBytes else { return "Downloading model…" }
-        if let percent = download.percent, let received = download.receivedBytes {
-            return "Downloading model: \(percent)% (\(gigabytes(received)) of \(gigabytes(total)) GB)…"
+        if let percent = download.percent {
+            // Under 0.05 GB the sizes read 0.0 of 0.0.
+            if let received = download.receivedBytes, total >= 50_000_000 {
+                return "Downloading model: \(percent)% (\(gigabytes(received)) of \(gigabytes(total)) GB)…"
+            }
+            return "Downloading model: \(percent)%…"
         }
         return "Downloading model (\(gigabytes(total)) GB)…"
     }
@@ -60,6 +71,11 @@ enum StartupPhase: Equatable, Sendable {
     )
     private static let barPattern = try! NSRegularExpression(
         pattern: #"^Fetching \d+ files?:\s+(\d{1,3})%"#
+    )
+    // Splash 1.7.6 reports each repository's download as lines of its own:
+    // `Downloading unsloth/Qwen4-35B-A3B-GGUF: 10.00 of 36.09 GB (27%)`.
+    private static let progressPattern = try! NSRegularExpression(
+        pattern: #"^Downloading ([^:\s]+): ([0-9.]+) of ([0-9.]+) GB \((\d{1,3})%\)"#
     )
 
     /// The phase the end of an engine's output shows. `logTail` is the last
@@ -87,8 +103,8 @@ enum StartupPhase: Equatable, Sendable {
         func firstMatch(_ expression: NSRegularExpression, in line: String) -> NSTextCheckingResult? {
             expression.firstMatch(in: line, range: NSRange(line.startIndex..., in: line))
         }
-        func number(_ match: NSTextCheckingResult, in line: String) -> String? {
-            Range(match.range(at: 1), in: line).map { String(line[$0]) }
+        func number(_ match: NSTextCheckingResult, in line: String, at group: Int = 1) -> String? {
+            Range(match.range(at: group), in: line).map { String(line[$0]) }
         }
         func fetch(in line: String) -> Download? {
             guard let match = firstMatch(introPattern, in: line),
@@ -100,6 +116,14 @@ enum StartupPhase: Equatable, Sendable {
         let latestFetch = segments.reversed().lazy.compactMap(fetch(in:)).first
 
         if let download = fetch(in: last) { return .downloading(download) }
+        if let match = firstMatch(progressPattern, in: last),
+           let percent = number(match, in: last, at: 4).flatMap(Int.init), percent < 100 {
+            let repository = number(match, in: last, at: 1)
+            let received = number(match, in: last, at: 2).flatMap(Double.init).flatMap(Self.bytes(gigabytes:))
+            let total = number(match, in: last, at: 3).flatMap(Double.init).flatMap(Self.bytes(gigabytes:))
+            return .downloading(Download(repository: repository, totalBytes: total, receivedBytes: received,
+                                         loggedPercent: percent))
+        }
         if let match = firstMatch(barPattern, in: last),
            let percent = number(match, in: last).flatMap(Int.init), percent < 100 {
             return .downloading(latestFetch ?? Download())

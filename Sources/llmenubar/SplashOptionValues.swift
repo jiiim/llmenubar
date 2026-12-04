@@ -94,10 +94,25 @@ enum SplashOptionValues {
 
     // MARK: Tokens
 
-    static let maximumContextTokens = 1_010_000
+    /// The most `--max-context` and `--cache-history-spacing` take from
+    /// Splash 1.7.6: 1024K.
+    static let maximumContextTokens = 1_048_576
+    /// The most they took before it.
+    static let previousMaximumContextTokens = 1_010_000
+    static let raisedMaximumRelease = SplashVersion(1, 7, 6)
 
-    /// A token count, optionally with `K` (1024) or `M` (1,000,000).
-    static func contextTokens(_ text: String) -> Int? {
+    /// The most `build` takes of them, as arguments. A model may serve less:
+    /// `--max-context` is limited to the model's own window as well. An engine whose release is not known
+    /// is given the benefit of the doubt; the launch reports a value it
+    /// refuses.
+    static func maximumContextTokens(for build: SplashBuild) -> Int {
+        if build.version != nil, !build.isAtLeast(raisedMaximumRelease) { return previousMaximumContextTokens }
+        return maximumContextTokens
+    }
+
+    /// A token count, optionally with `K` (1024) or `M` (1,000,000), up to
+    /// `maximum`.
+    static func contextTokens(_ text: String, maximum: Int = maximumContextTokens) -> Int? {
         var normalized = text.trimmingCharacters(in: .whitespaces).uppercased()
         var multiplier = 1
         if normalized.hasSuffix("K") {
@@ -109,7 +124,7 @@ enum SplashOptionValues {
         }
         guard let value = pythonInteger(normalized) else { return nil }
         let (tokens, overflow) = value.multipliedReportingOverflow(by: multiplier)
-        guard !overflow, (1...maximumContextTokens).contains(tokens) else { return nil }
+        guard !overflow, (1...maximum).contains(tokens) else { return nil }
         return tokens
     }
 
@@ -117,9 +132,9 @@ enum SplashOptionValues {
     static let minimumCacheHistorySpacing = 4 * 1_024
 
     /// The tokens between the points the SSD cache writes for earlier turns:
-    /// a token count from 4K up to 1010000.
-    static func cacheHistorySpacing(_ text: String) -> Int? {
-        contextTokens(text).flatMap { $0 >= minimumCacheHistorySpacing ? $0 : nil }
+    /// a token count from 4K up to `maximum`, which any model takes.
+    static func cacheHistorySpacing(_ text: String, maximum: Int = maximumContextTokens) -> Int? {
+        contextTokens(text, maximum: maximum).flatMap { $0 >= minimumCacheHistorySpacing ? $0 : nil }
     }
 
     // MARK: Whole numbers and decimals

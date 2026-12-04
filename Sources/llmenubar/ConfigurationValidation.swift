@@ -17,6 +17,12 @@ struct SplashDerivedState: Equatable, Sendable {
     var visionProjectorIssue: String?
     var draftIssue: String?
     var chatTemplateIssue: String?
+    /// What `ModelFamily.identity(ofLocalPath:)` read of the local model.
+    var localModelIdentity: String?
+    /// Whether the model's own context limit is left to Splash, which names
+    /// it when it refuses a context. The launch sets it for a local model,
+    /// whose files it does not read for this.
+    var leavesModelContextLimitToSplash = false
 
     /// Nothing inspected: no file or executable problem is known.
     static let uninspected = SplashDerivedState()
@@ -48,6 +54,7 @@ struct SplashDerivedState: Equatable, Sendable {
             if case .failure(let issue) = SplashModel.inspectLocalModel(atPath: config.modelPath) {
                 state.modelIssue = issue
             }
+            state.localModelIdentity = ModelFamily.identity(ofLocalPath: config.modelPath)
         }
         if !config.visionProjectorPath.isEmpty, !config.languageOnly {
             let path = PathText.expandingTilde(config.visionProjectorPath)
@@ -210,8 +217,14 @@ extension ServerConfiguration.Config {
         check(maxMemory, .maxMemory, "Use auto, or a size such as 28G.", &errors) {
             SplashOptionValues.isAuto($0) || SplashOptionValues.byteCount($0) != nil
         }
-        check(maxContext, .maxContext, "Use auto, or a token count up to 1010000 such as 100K or 1M.", &errors) {
-            SplashOptionValues.isAuto($0) || SplashOptionValues.contextTokens($0) != nil
+        // The engine takes 1024K from Splash 1.7.6, but a model serves up to
+        // its own limit: Qwen4-35B-A3B 1,048,576 tokens, the others 1,010,000.
+        let spacingCeiling = SplashOptionValues.maximumContextTokens(for: derived.build)
+        let contextCeiling = derived.leavesModelContextLimitToSplash
+            || ModelFamily.isQwen4(self, localIdentity: derived.localModelIdentity)
+            ? spacingCeiling : SplashOptionValues.previousMaximumContextTokens
+        check(maxContext, .maxContext, "Use auto, or a token count up to \(contextCeiling) such as 100K or 1M.", &errors) {
+            SplashOptionValues.isAuto($0) || SplashOptionValues.contextTokens($0, maximum: contextCeiling) != nil
         }
         check(pleMemory, .pleMemory, "Use auto, off, or a size such as 2G.", &errors) {
             SplashOptionValues.isAuto($0) || $0.lowercased() == "off" || SplashOptionValues.byteCount($0) != nil
@@ -234,8 +247,8 @@ extension ServerConfiguration.Config {
             check(maxCacheDiskWrites, .maxCacheDiskWrites, "Use 0 for no limit, or a size such as 200G.", &errors) {
                 SplashOptionValues.plainWholeNumber($0) == "0" || SplashOptionValues.byteCount($0) != nil
             }
-            check(cacheHistorySpacing, .cacheHistorySpacing, "SSD cache history spacing must be 4K to 1010000 tokens, such as 8K or 16K.", &errors) {
-                SplashOptionValues.cacheHistorySpacing($0) != nil
+            check(cacheHistorySpacing, .cacheHistorySpacing, "SSD cache history spacing must be 4K to \(spacingCeiling) tokens, such as 8K or 16K.", &errors) {
+                SplashOptionValues.cacheHistorySpacing($0, maximum: spacingCeiling) != nil
             }
             if persistentCache, !cacheDirectory.isEmpty, !PathText.isAbsolute(cacheDirectory) {
                 fail(.cacheDirectory, "Choose the folder with the Choose button.")

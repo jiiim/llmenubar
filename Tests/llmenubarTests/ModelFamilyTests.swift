@@ -171,4 +171,111 @@ final class ModelFamilyTests: XCTestCase {
         XCTAssertEqual(decoded, memory)
         XCTAssertEqual(try JSONDecoder().decode(ModelFamilyMemory.self, from: Data("{}".utf8)), ModelFamilyMemory())
     }
+
+    func testTheOwnersNameSaysNothingOfTheModel() {
+        func config(_ model: String) -> ServerConfiguration.Config {
+            var config = ServerConfiguration.Config()
+            config.huggingFaceModel = model
+            return config
+        }
+        XCTAssertTrue(ModelFamily.isQwen4(config("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M")))
+        XCTAssertTrue(ModelFamily.isQwen4(config("mlx-community/Qwen4-35B-A3B-4bit")))
+        XCTAssertFalse(ModelFamily.isQwen4(config("qwen4-lab/Qwen3.8-27B-GGUF:UD-Q4_K_M")))
+        XCTAssertTrue(ModelFamily.isInkling(config("unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.isInkling(config("inkling-labs/Qwen3.8-27B-GGUF:UD-Q4_K_M")))
+        var local = ServerConfiguration.Config()
+        local.modelSource = .local
+        local.modelPath = "/models/Qwen4-35B-A3B-UD-IQ2_M.gguf"
+        XCTAssertTrue(ModelFamily.isQwen4(local))
+    }
+
+    func testWhatALocalModelIsComesFromWhereItLivesAndWhatItHolds() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-family-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func make(_ path: String, files: [String: String] = [:]) throws -> URL {
+            let folder = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (name, text) in files { try Data(text.utf8).write(to: folder.appendingPathComponent(name)) }
+            return folder
+        }
+        func local(_ path: String) -> ServerConfiguration.Config {
+            var config = ServerConfiguration.Config()
+            config.modelSource = .local
+            config.modelPath = path
+            return config
+        }
+
+        // A folder of shards, named by its quantization.
+        let shards = try make("elsewhere/UD-Q4_K_M", files: [
+            "mmproj-F16.gguf": "", "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf": "",
+            "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf": "",
+        ])
+        let identity = ModelFamily.identity(ofLocalPath: shards.path)
+        XCTAssertEqual(identity, "qwen4-35b-a3b")
+        XCTAssertTrue(ModelFamily.isQwen4(local(shards.path), localIdentity: identity))
+        XCTAssertFalse(ModelFamily.isInkling(local(shards.path), localIdentity: identity))
+        // The key saved preferences are filed under is the path's name, as it was.
+        XCTAssertEqual(ModelFamily.key(localPath: shards.path), "ud")
+
+        // An MLX snapshot, named by its hash, with the architecture in config.json.
+        let mlx = try make("elsewhere/abc123", files: [
+            "config.json": #"{"model_type": "qwen4_moe", "architectures": ["Qwen4MoeForConditionalGeneration"]}"#,
+            "model.safetensors": "",
+        ])
+        let mlxIdentity = ModelFamily.identity(ofLocalPath: mlx.path)
+        XCTAssertTrue(ModelFamily.isQwen4(local(mlx.path), localIdentity: mlxIdentity))
+        // Qwen3.8-Flash-Next is built on the Qwen4Exp architecture and is not Qwen4.
+        let flash = try make("elsewhere/ghi789", files: [
+            "config.json": #"{"model_type": "qwen4_exp", "architectures": ["Qwen4ExpForConditionalGeneration"]}"#,
+        ])
+        XCTAssertFalse(ModelFamily.isQwen4(local(flash.path), localIdentity: ModelFamily.identity(ofLocalPath: flash.path)))
+        let other = try make("elsewhere/def456", files: ["config.json": #"{"model_type": "qwen3_5"}"#])
+        XCTAssertFalse(ModelFamily.isQwen4(local(other.path), localIdentity: ModelFamily.identity(ofLocalPath: other.path)))
+
+        // A Hugging Face cache folder with nothing to read is named by its repository, and
+        // what it holds comes before the repository's name.
+        let cached = try make("hub/models--mlx-community--Qwen4-35B-A3B-4bit/snapshots/abc123")
+        XCTAssertEqual(ModelFamily.identity(ofLocalPath: cached.path), "qwen4-35b-a3b")
+        let renamed = try make("hub/models--team--assistant/snapshots/abc123/UD-Q4_K_M", files: [
+            "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf": "",
+        ])
+        XCTAssertEqual(ModelFamily.identity(ofLocalPath: renamed.path), "qwen4-35b-a3b")
+        let renamedMLX = try make("hub/models--team--assistant/snapshots/def456", files: [
+            "config.json": #"{"model_type": "qwen4_moe"}"#,
+        ])
+        XCTAssertEqual(ModelFamily.identity(ofLocalPath: renamedMLX.path), "qwen4_moe")
+
+        // A folder of nothing known, and a path that is not there, are named by themselves.
+        let empty = try make("elsewhere/Qwen3.8-27B-4bit")
+        XCTAssertEqual(ModelFamily.identity(ofLocalPath: empty.path), "qwen3.8-27b")
+        XCTAssertEqual(ModelFamily.identity(ofLocalPath: "/nowhere/Qwen4-35B-A3B-UD-IQ2_M.gguf"), "qwen4-35b-a3b")
+        XCTAssertNil(ModelFamily.identity(ofLocalPath: " "))
+
+        // Before the disk has been read, the path's name is all there is.
+        XCTAssertTrue(ModelFamily.isQwen4(local("/models/Qwen4-35B-A3B-UD-IQ2_M.gguf")))
+        XCTAssertFalse(ModelFamily.isQwen4(local(shards.path)))
+    }
+
+    func testTheDerivedStateHoldsWhatALocalModelIs() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-derived-\(UUID().uuidString)/UD-Q4_K_M")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf").path, contents: Data())
+        var config = ServerConfiguration.Config()
+        config.modelSource = .local
+        config.modelPath = folder.path
+        let derived = SplashDerivedState.compute(for: config)
+        XCTAssertEqual(derived.localModelIdentity, "qwen4-35b-a3b")
+        config.maxContext = "1024K"
+        var current = SplashDerivedState()
+        current.build = SplashBuild(identity: .splash(version: "1.7.6"), serveFlags: [])
+        current.localModelIdentity = derived.localModelIdentity
+        XCTAssertNil(config.validationErrors(derived: current)[.maxContext])
+        XCTAssertNotNil(config.validationErrors(derived: SplashDerivedState())[.maxContext], "the name alone is not enough")
+        XCTAssertTrue(NativeContextWindow.note(for: config, derived: current).contains("1,048,576"))
+        // The launch leaves a local model's own limit to Splash.
+        var launch = SplashDerivedState()
+        launch.leavesModelContextLimitToSplash = true
+        XCTAssertNil(config.validationErrors(derived: launch)[.maxContext])
+    }
 }

@@ -37,7 +37,10 @@ final class StartupProgressMonitor {
     }
     nonisolated static func sample(configuration: ServerConfiguration.Config, began: Date) -> StartupPhase {
         var phase = StartupPhase.detect(logTail: ServerLogDiagnostics.logTail(logPath: configuration.logPath))
-        if var download = phase.download, let repository = download.repository {
+        // Splash 1.7.6 logs the bytes of the transfer itself, a line at each
+        // tenth and at least every 30 seconds; they are the figure. An older
+        // Splash logs none, and the cache folder's bytes stand in.
+        if var download = phase.download, download.receivedBytes == nil, let repository = download.repository {
             let location = ModelCache.effectiveLocation(setting: configuration.modelCacheDirectory,
                                                         environmentText: configuration.environment)
             let bytes = ModelCache.receivedBytes(repository: repository, in: location.path, since: began)

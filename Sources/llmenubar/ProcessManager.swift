@@ -159,7 +159,13 @@ final class ProcessManager {
         if !template.isEmpty, !FileManager.default.isReadableRegularFile(atPath: template) {
             return failLaunch("chat template not readable at \(template)")
         }
-        if let firstError = configuration.firstValidationError() {
+        // Past 1,010,000 tokens the model's own limit decides the context, and
+        // what a local model is takes reading its folder, which Settings did
+        // off the main queue. Splash refuses a context its model cannot serve,
+        // and says so in the log.
+        var derived = SplashDerivedState()
+        derived.leavesModelContextLimitToSplash = configuration.modelSource == .local
+        if let firstError = configuration.firstValidationError(derived: derived) {
             return failLaunch("Invalid server configuration: \(firstError)")
         }
 

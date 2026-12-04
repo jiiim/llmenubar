@@ -35,6 +35,26 @@ final class StartupPhaseTests: XCTestCase {
         )
     }
 
+    func testSplash176ReportsADownloadInLinesOfItsOwn() {
+        let log = header
+            + "Installing unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M as Qwen4-35B-A3B (gguf); draft RadixArk/Qwen4-35B-A3B-Dflash2; vision enabled.\n"
+            + "Fetching 3 file(s), 36.09 GB, from unsloth/Qwen4-35B-A3B-GGUF@85a51187d937; cached files are reused.\n"
+            + "Downloading unsloth/Qwen4-35B-A3B-GGUF: 0.00 of 36.09 GB (0%)\n"
+        XCTAssertEqual(
+            StartupPhase.detect(logTail: log),
+            .downloading(.init(repository: "unsloth/Qwen4-35B-A3B-GGUF", totalBytes: 36_090_000_000, receivedBytes: 0, loggedPercent: 0))
+        )
+        let later = log + "Downloading unsloth/Qwen4-35B-A3B-GGUF: 10.00 of 36.09 GB (27%)\n"
+        let phase = StartupPhase.detect(logTail: later)
+        XCTAssertEqual(phase.download?.receivedBytes, 10_000_000_000)
+        XCTAssertEqual(phase.statusText, "Downloading model: 27% (10 of 36 GB)…")
+        let draft = header + "Downloading RadixArk/Qwen4-35B-A3B-Dflash2: 0.08 of 0.79 GB (10%)\n"
+        XCTAssertEqual(StartupPhase.detect(logTail: draft).download?.repository, "RadixArk/Qwen4-35B-A3B-Dflash2")
+        // A finished download, or output after it, is no longer one.
+        XCTAssertEqual(StartupPhase.detect(logTail: later + "Downloading unsloth/Qwen4-35B-A3B-GGUF: 36.09 of 36.09 GB (100%)\n"), .starting)
+        XCTAssertEqual(StartupPhase.detect(logTail: later + "Loading weights…\n"), .starting)
+    }
+
     func testAFinishedBarOrLaterOutputEndsTheDownload() {
         let bar = "Fetching 2 files: 100%|██████████| 2/2 [00:30<00:00, 0.07it/s]"
         XCTAssertEqual(StartupPhase.detect(logTail: header + bar), .starting)
@@ -82,6 +102,78 @@ final class StartupPhaseTests: XCTestCase {
         XCTAssertNil(StartupPhase.Download(totalBytes: nil, receivedBytes: 50).percent)
         XCTAssertEqual(StartupPhase.Download(totalBytes: 100, receivedBytes: 50).percent, 50)
         XCTAssertEqual(StartupPhase.Download(totalBytes: 100, receivedBytes: 500).percent, 100)
+    }
+}
+
+/// The progress shown is the log's where Splash logs the bytes of the
+/// transfer, and the cache folder's where it does not.
+final class StartupProgressSampleTests: XCTestCase {
+    private func sample(logged: String, written: Int64?) throws -> StartupPhase.Download? {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmenubar-sample-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = directory.appendingPathComponent("engine.log")
+        let text = "=== llmenubar launch 2026-12-04 02:00:00 ===\nargv: serve\n---\n"
+            + "Fetching 3 file(s), 36.09 GB, from unsloth/Qwen4-35B-A3B-GGUF@85a51187d937; cached files are reused.\n"
+            + logged
+        try Data(text.utf8).write(to: log)
+        let cache = directory.appendingPathComponent("hub")
+        if let written {
+            let blobs = cache.appendingPathComponent("models--unsloth--Qwen4-35B-A3B-GGUF/blobs")
+            try FileManager.default.createDirectory(at: blobs, withIntermediateDirectories: true)
+            let partial = blobs.appendingPathComponent("abc123.x7f.incomplete")
+            FileManager.default.createFile(atPath: partial.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: partial)
+            try handle.truncate(atOffset: UInt64(written))
+            try handle.close()
+        }
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.logPath = log.path
+        config.modelCacheDirectory = cache.path
+        return StartupProgressMonitor.sample(configuration: config, began: Date().addingTimeInterval(-60)).download
+    }
+
+    func testTheLogsFigureStandsWhenTheFolderHoldsLessOrNothing() throws {
+        let line = "Downloading unsloth/Qwen4-35B-A3B-GGUF: 10.00 of 36.09 GB (27%)\n"
+        XCTAssertEqual(try sample(logged: line, written: nil)?.receivedBytes, 10_000_000_000)
+        XCTAssertEqual(try sample(logged: line, written: 900_000_000)?.receivedBytes, 10_000_000_000)
+    }
+
+    func testTheLogsFigureStandsWhateverTheFolderHolds() throws {
+        // Another download into the repository must not count as this one's.
+        let line = "Downloading unsloth/Qwen4-35B-A3B-GGUF: 10.00 of 36.09 GB (27%)\n"
+        XCTAssertEqual(try sample(logged: line, written: 50_000_000_000)?.receivedBytes, 10_000_000_000)
+    }
+
+    func testALoggedZeroPercentIsNoProgressYet() throws {
+        let start = try sample(logged: "Downloading unsloth/Qwen4-35B-A3B-GGUF: 0.00 of 36.09 GB (0%)\n", written: nil)
+        XCTAssertNil(start?.percent)
+        XCTAssertEqual(StartupPhase.downloading(try XCTUnwrap(start)).statusText, "Downloading model (36 GB)…")
+    }
+
+    func testALoggedZeroPercentIsNotFiguredFromRoundedGigabytes() throws {
+        let start = try sample(logged: "Downloading unsloth/Qwen4-35B-A3B-GGUF: 0.01 of 0.79 GB (0%)\n", written: nil)
+        XCTAssertNil(start?.percent, "0.01 of 0.79 figures to 1")
+    }
+
+    func testALoggedPercentageShowsWhereTheGigabytesRoundToZero() throws {
+        let small = try sample(logged: "Downloading RadixArk/Qwen4-35B-A3B-Dflash2: 0.00 of 0.04 GB (10%)\n", written: nil)
+        XCTAssertEqual(small?.percent, 10)
+        XCTAssertEqual(StartupPhase.downloading(try XCTUnwrap(small)).statusText, "Downloading model: 10%…")
+    }
+
+    func testTheLoggedPercentageIsShownNotOneFiguredFromRoundedGigabytes() throws {
+        let eighty = try sample(logged: "Downloading RadixArk/Qwen4-35B-A3B-Dflash2: 0.63 of 0.79 GB (80%)\n", written: nil)
+        XCTAssertEqual(eighty?.percent, 80, "0.63 of 0.79 figures to 79")
+        let nearly = try sample(logged: "Downloading unsloth/Qwen4-35B-A3B-GGUF: 0.79 of 0.79 GB (99%)\n", written: nil)
+        XCTAssertEqual(nearly?.percent, 99, "0.79 of 0.79 figures to 100")
+    }
+
+    func testTheFolderCountsWhereTheLogHasNoProgressLine() throws {
+        XCTAssertNil(try sample(logged: "", written: nil)?.receivedBytes)
+        XCTAssertEqual(try sample(logged: "", written: 5_000_000_000)?.receivedBytes, 5_000_000_000)
     }
 }
 

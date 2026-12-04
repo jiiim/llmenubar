@@ -19,9 +19,64 @@ enum ModelFamily {
         }
     }
 
-    /// Whether `config` is set to serve an Inkling model.
-    static func isInkling(_ config: ServerConfiguration.Config) -> Bool {
-        key(of: config)?.contains("inkling") == true
+    /// Whether `config` is set to serve an Inkling model. `localIdentity` is
+    /// what `identity(ofLocalPath:)` read of a local model.
+    static func isInkling(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
+        name(of: config, localIdentity: localIdentity)?.contains("inkling") == true
+    }
+
+    /// Whether `config` is set to serve a Qwen4 model.
+    static func isQwen4(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
+        guard let name = name(of: config, localIdentity: localIdentity), name.contains("qwen4") else { return false }
+        // Qwen3.8-Flash-Next is built on the Qwen4Exp architecture, and an MLX
+        // folder of it says `qwen4_exp`: it has the 256K window of Qwen3.8.
+        return name.range(of: #"qwen4[-_ ]?exp"#, options: .regularExpression) == nil
+    }
+
+    /// The model's own name, without the owner of a Hub repository: the
+    /// owner's name says nothing of the model. A local model is named by what
+    /// was read of it, else by its path.
+    private static func name(of config: ServerConfiguration.Config, localIdentity: String?) -> String? {
+        switch config.modelSource {
+        case .huggingFace: return key(huggingFaceModel: config.huggingFaceModel)?.split(separator: "/").last.map(String.init)
+        case .local: return localIdentity ?? key(localPath: config.modelPath)
+        }
+    }
+
+    /// What a local model is, from what it holds and where it lives: the first
+    /// GGUF shard of a folder, the architecture in an MLX folder's
+    /// `config.json`, the repository of a Hugging Face cache folder, else the
+    /// name of the path. The shards of `UD-Q4_K_M` are in a folder named by
+    /// their quantization, an MLX snapshot's by its hash, and a cache folder
+    /// can be named anything. Reads the disk; call it off the main thread.
+    static func identity(ofLocalPath path: String) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = PathText.expandingTilde(trimmed)
+        let manager = FileManager.default
+        var isFolder: ObjCBool = false
+        if manager.fileExists(atPath: expanded, isDirectory: &isFolder), isFolder.boolValue,
+           let names = try? manager.contentsOfDirectory(atPath: expanded) {
+            let shard = names.sorted().first { name in
+                let lowercased = name.lowercased()
+                return lowercased.hasSuffix(".gguf") && !lowercased.contains("mmproj")
+            }
+            if let shard { return key(localPath: shard) }
+            if let configuration = manager.contents(atPath: (expanded as NSString).appendingPathComponent("config.json")),
+               let json = try? JSONSerialization.jsonObject(with: configuration) as? [String: Any] {
+                var words = [json["model_type"] as? String].compactMap { $0 }
+                words += (json["architectures"] as? [String]) ?? []
+                if !words.isEmpty { return words.joined(separator: " ").lowercased() }
+            }
+            // `.../models--mlx-community--Qwen4-35B-A3B-4bit/snapshots/<hash>`.
+            for component in expanded.split(separator: "/") where component.hasPrefix("models--") {
+                let parts = component.dropFirst("models--".count).components(separatedBy: "--")
+                if parts.count >= 2, let repository = parts.last, !repository.isEmpty {
+                    return key(localPath: repository)
+                }
+            }
+        }
+        return key(localPath: trimmed)
     }
 
     /// `unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M` -> `unsloth/qwen3.8-27b-gguf`.
@@ -36,6 +91,9 @@ enum ModelFamily {
     /// `/m/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf` ->
     /// `qwen3.8-flash-next`: the file's or folder's own name without its
     /// extension, shard number, quantization or `-GGUF`.
+    ///
+    /// This is the key preferences are saved under, so it stays what it was:
+    /// it reads the path's name alone and never the disk.
     static func key(localPath path: String) -> String? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }

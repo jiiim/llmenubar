@@ -25,7 +25,7 @@ extension SettingsView {
                     text: $editor.draft.maxContext,
                     field: .maxContext,
                     prompt: "Auto",
-                    note: NativeContextWindow.note(for: draft)
+                    note: NativeContextWindow.note(for: draft, derived: derived)
                 )
                 textRow(
                     "Free memory when idle",
@@ -49,7 +49,7 @@ extension SettingsView {
                     text: $editor.draft.pleMemory,
                     field: .pleMemory,
                     prompt: "Auto",
-                    note: "RAM row cache of the PLE table of a Qwen3.8-Flash-Next model, such as 2G. Use off to load the whole table."
+                    note: "RAM row cache of the PLE table of a Qwen3.8-Flash-Next or Qwen4-35B-A3B model, such as 2G. Use off to load the whole table."
                 )
                 textRow(
                     "Sparse KV memory",
@@ -109,7 +109,7 @@ extension SettingsView {
                     Picker("Activations", selection: $editor.draft.activations) {
                         ForEach(ServerConfiguration.Activations.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Text("The model default is Auto, except for Inkling-2 on Splash 1.7.4 and later, where it is 16-bit. Auto rounds activations to 8 bits where the GPU multiplies them twice as fast (M5 and later) and keeps them 16-bit elsewhere. 16-bit keeps every activation 16-bit, for evaluations and parity.")
+                    Text("The model default is Auto, except for Inkling-2 on Splash 1.7.4 and later and Qwen4-35B-A3B on 1.7.6 and later, where it is 16-bit. Auto rounds activations to 8 bits where the GPU multiplies them twice as fast (M5 and later) and keeps them 16-bit elsewhere. 16-bit keeps every activation 16-bit, for evaluations and parity.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let error = validationErrors[.activations] {
