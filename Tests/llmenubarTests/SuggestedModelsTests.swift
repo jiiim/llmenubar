@@ -20,9 +20,9 @@ final class SuggestedModelsTests: XCTestCase {
             (24, ["UD-Q4_K_M"], ["UD-IQ3_XXS"]),
             (32, ["UD-Q4_K_M"], ["UD-IQ3_XXS"]),
             (36, ["UD-Q4_K_M"], ["UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (48, ["UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (64, ["UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (96, ["UD-IQ3_XXS", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (48, ["UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (64, ["UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (96, ["UD-IQ3_XXS", "UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
         ]
         for (memory, qwen, inkling) in expected {
             let sections = SuggestedModel.sections(physicalMemory: gib(memory), build: current)
@@ -100,14 +100,21 @@ final class SuggestedModelsTests: XCTestCase {
             SuggestedModel.sections(physicalMemory: gib(memory), build: build(version))
                 .first { $0.title == "Qwen" }?.models.map(\.modelID) ?? []
         }
+        let ladder: [(UInt64, [String])] = [
+            (24, ["UD-Q4_K_M"]), (32, ["UD-Q4_K_M"]), (36, ["UD-Q4_K_M"]),
+            (48, ["UD-Q5_K_XL", "UD-Q4_K_M"]), (64, ["UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"]),
+        ]
+        for (memory, variants) in ladder {
+            XCTAssertEqual(qwen("1.7.6", memory), variants.map { "unsloth/Qwen4-35B-A3B-GGUF:\($0)" }, "\(memory) GB")
+        }
         for memory: UInt64 in [24, 32, 48, 64] {
-            XCTAssertEqual(qwen("1.7.6", memory), ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"], "\(memory) GB")
             XCTAssertFalse(qwen("1.7.5", memory).contains { $0.contains("Qwen4") }, "\(memory) GB")
             XCTAssertFalse(qwen("1.7.6", memory).contains { $0.contains("Qwen3.8-27B") }, "\(memory) GB")
         }
         XCTAssertEqual(
             qwen("1.7.6", 96),
-            ["unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS", "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"]
+            ["unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS"]
+                + ["UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"].map { "unsloth/Qwen4-35B-A3B-GGUF:\($0)" }
         )
         XCTAssertEqual(qwen("1.7.5", 96).first, "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS")
         XCTAssertEqual(qwen("1.7.5", 96).count, 5)
@@ -173,9 +180,9 @@ final class SuggestedModelsTests: XCTestCase {
     }
 
     func testEveryModelFitsInTheMemoryItsTierGives() {
-        // Qwen4-35B-A3B's experts stream from the SSD, so its file may be
-        // larger than the memory of its tier.
-        for model in SuggestedModel.all where model.family != SuggestedModel.qwen4 {
+        // Qwen4-35B-A3B's experts stream from the SSD, so its UD-Q4_K_M, which
+        // Splash suggests from 24 GB, is larger than that memory.
+        for model in SuggestedModel.all where !(model.family == SuggestedModel.qwen4 && model.memoryTierGiB == 24) {
             XCTAssertLessThan(model.sizeGiB * 1.1, Double(model.memoryTierGiB), model.modelID)
         }
     }
@@ -221,8 +228,12 @@ final class SuggestedModelsTests: XCTestCase {
             "36 GB Mac: Inkling-2-Mini, UD-Q4_K_M, 15 GB"
         )
         XCTAssertEqual(
-            SuggestedModel.all.first { $0.family == SuggestedModel.qwen4 }?.menuTitle,
+            SuggestedModel.all.first { $0.family == SuggestedModel.qwen4 && $0.memoryTierGiB == 24 }?.menuTitle,
             "24 GB Mac: Qwen4-35B-A3B, UD-Q4_K_M, 33 GB"
+        )
+        XCTAssertEqual(
+            SuggestedModel.all.first { $0.family == SuggestedModel.qwen4 && $0.variant == "UD-Q8_K_XL" }?.menuTitle,
+            "64 GB Mac: Qwen4-35B-A3B, UD-Q8_K_XL, 58 GB"
         )
     }
 }
