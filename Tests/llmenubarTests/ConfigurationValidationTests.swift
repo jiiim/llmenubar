@@ -606,6 +606,37 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertTrue(config.validationErrors(derived: derived)[.chatTemplatePath]?.contains("--chat-template-file") == true)
     }
 
+    func testALoopAdapterMustBeAFolderAndNeedsASplashThatTakesIt() throws {
+        var config = valid()
+        config.loopAdapterPath = "relative/default_t3"
+        XCTAssertNotNil(config.validationErrors()[.loopAdapterPath], "a relative path is not what the Choose button stores")
+        XCTAssertEqual(SettingsPane.containing(.loopAdapterPath), .model)
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmenubar-adapter-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        config.loopAdapterPath = directory.path
+        XCTAssertNotNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "a folder that is not there")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        XCTAssertNil(SplashDerivedState.compute(for: config).loopAdapterIssue)
+
+        let file = directory.appendingPathComponent("adapter.safetensors")
+        try Data().write(to: file)
+        config.loopAdapterPath = file.path
+        XCTAssertNotNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "a file is not a folder")
+
+        var derived = SplashDerivedState()
+        derived.loopAdapterIssue = "Choose the folder of a loop adapter."
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.loopAdapterPath])
+
+        config.loopAdapterPath = directory.path
+        derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.7.6"), serveFlags: ["--model", "--port", "--host"])
+        XCTAssertTrue(config.validationErrors(derived: derived)[.loopAdapterPath]?.contains("--loop-adapter") == true)
+        derived.build = SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: ["--model", "--port", "--host", "--loop-adapter"])
+        XCTAssertNil(config.validationErrors(derived: derived)[.loopAdapterPath])
+    }
+
     func testASocketHostIsCheckedAsAPathAndNeedsASplashThatTakesIt() throws {
         // Short, because a socket path holds at most 103 bytes and the
         // temporary directory's own name is longer than that.

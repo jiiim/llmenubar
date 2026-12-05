@@ -155,6 +155,12 @@ final class ProcessManager {
                 return failLaunch("vision projector not readable at \(projector)")
             }
         }
+        let adapter = PathText.expandingTilde(configuration.loopAdapterPath)
+        var adapterIsDirectory: ObjCBool = false
+        if !adapter.isEmpty,
+           !(FileManager.default.fileExists(atPath: adapter, isDirectory: &adapterIsDirectory) && adapterIsDirectory.boolValue) {
+            return failLaunch("loop adapter folder not found at \(adapter)")
+        }
         let template = PathText.expandingTilde(configuration.chatTemplatePath)
         if !template.isEmpty, !FileManager.default.isReadableRegularFile(atPath: template) {
             return failLaunch("chat template not readable at \(template)")

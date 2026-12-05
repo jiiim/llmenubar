@@ -144,6 +144,8 @@ final class LiveSplashTests: XCTestCase {
         requestsWithoutOne.reasoningEffort = .low
         var template = base
         template.chatTemplatePath = "/tmp/chat.jinja"
+        var loopAdapter = base
+        loopAdapter.loopAdapterPath = "/tmp/default_t3"
         var socket = base
         socket.host = "unix:/tmp/llmb.sock"
         var concurrent = base
@@ -158,6 +160,7 @@ final class LiveSplashTests: XCTestCase {
             ("cached states", cachedStates, "--cached-states", .cachedStates),
             ("effort for every request", everyRequest, "--reasoning-effort", .reasoningEffort),
             ("chat template", template, "--chat-template-file", .chatTemplatePath),
+            ("loop adapter", loopAdapter, "--loop-adapter", .loopAdapterPath),
             // The socket is a value of `--host`, which every Splash lists; it
             // stands on `--reasoning-effort`, which came with it.
             ("UNIX socket", socket, "--reasoning-effort", .host),

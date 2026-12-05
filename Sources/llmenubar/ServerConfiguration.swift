@@ -142,6 +142,8 @@ final class ServerConfiguration {
         var visionProjectorPath = ""
         /// A DFlash2 draft: a local folder or, for a Hub model, a repository ID.
         var draftModel = ""
+        /// A looped Qwen4 adapter folder: `--loop-adapter`, from Splash 1.7.7.
+        var loopAdapterPath = ""
         var revision = ""
         /// The draft repository's branch, tag or commit, for a Hugging Face
         /// model.
@@ -647,6 +649,7 @@ extension ServerConfiguration.Config {
         config.visionProjectorPath = path(visionProjectorPath)
         let draft = trimmed(draftModel)
         config.draftModel = PathText.isAbsolute(draft) ? path(draft) : draft
+        config.loopAdapterPath = path(loopAdapterPath)
         config.revision = trimmed(revision)
         config.draftRevision = trimmed(draftRevision)
         config.host = trimmed(host)
@@ -720,6 +723,7 @@ extension ServerConfiguration.Config {
         localModelName = c.value(.localModelName, d.localModelName)
         visionProjectorPath = c.value(.visionProjectorPath, d.visionProjectorPath)
         draftModel = c.value(.draftModel, d.draftModel)
+        loopAdapterPath = c.value(.loopAdapterPath, d.loopAdapterPath)
         revision = c.value(.revision, d.revision)
         draftRevision = c.value(.draftRevision, d.draftRevision)
         languageOnly = c.value(.languageOnly, d.languageOnly)

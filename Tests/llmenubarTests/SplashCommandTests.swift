@@ -191,6 +191,21 @@ final class SplashCommandTests: XCTestCase {
         )
     }
 
+    func testALoopAdapterReachesTheCommandWithItsPathExpanded() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "mlx-community/Qwen4-35B-A3B-4bit"
+        XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--loop-adapter"))
+
+        config.loopAdapterPath = "~/adapters/default_t3"
+        let args = SplashCommand.arguments(configuration: config)
+        let at = args.firstIndex(of: "--loop-adapter")
+        XCTAssertNotNil(at)
+        XCTAssertEqual(
+            args[(at ?? 0) + 1],
+            FileManager.default.homeDirectoryForCurrentUser.path + "/adapters/default_t3"
+        )
+    }
+
     func testASocketHostIsGivenToSplashWithItsPathExpanded() {
         var config = ServerConfiguration.Config()
         config.huggingFaceModel = "owner/repo:Q4"

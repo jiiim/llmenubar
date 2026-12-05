@@ -131,6 +131,17 @@ extension SettingsView {
                 }
             }
 
+            Section("Loop adapter") {
+                pathRow(
+                    "Adapter folder",
+                    field: .loopAdapter,
+                    errorKey: .loopAdapterPath,
+                    help: "The folder of a looped Qwen4 adapter, such as an MLX default_t3 folder, loaded over the model's own weights. Needs Splash 1.7.7 or later."
+                )
+                Button("Use None") { editor.draft.loopAdapterPath = ""; requestDerivedRefresh() }
+                    .disabled(draft.loopAdapterPath.isEmpty)
+            }
+
             Section("Chat template") {
                 pathRow(
                     "Template file",

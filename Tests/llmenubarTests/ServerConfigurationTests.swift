@@ -191,6 +191,18 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(decoded, normalized)
     }
 
+    func testTheOptionsOfSplash177AreSavedAndLoaded() throws {
+        var config = ServerConfiguration.Config()
+        config.loopAdapterPath = "/Users/me/adapters/default_t3/"
+        let normalized = config.normalized()
+        XCTAssertFalse(normalized.loopAdapterPath.isEmpty)
+        let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(normalized))
+        XCTAssertEqual(decoded, normalized)
+        XCTAssertEqual(decoded.loopAdapterPath, normalized.loopAdapterPath)
+        // A configuration saved before 1.7.7 has no adapter.
+        XCTAssertEqual(try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8)).loopAdapterPath, "")
+    }
+
     func testATildeThatNamesNoHomeIsNotTakenForADraftFolder() {
         var config = ServerConfiguration.Config()
         config.draftModel = "~owner/draft"

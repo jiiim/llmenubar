@@ -157,6 +157,7 @@ final class SettingsEditor: ObservableObject {
         case .model: draft.modelPath = stored
         case .visionProjector: draft.visionProjectorPath = stored
         case .draft: draft.draftModel = stored
+        case .loopAdapter: draft.loopAdapterPath = stored
         case .chatTemplate: draft.chatTemplatePath = stored
         case .cacheDirectory: draft.cacheDirectory = stored
         case .logDirectory:

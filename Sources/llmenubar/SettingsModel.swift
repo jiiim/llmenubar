@@ -50,7 +50,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
         switch field {
         case .splashPath:
             return .general
-        case .huggingFaceModel, .modelPath, .visionProjectorPath, .draftModel, .revision, .draftRevision,
+        case .huggingFaceModel, .modelPath, .visionProjectorPath, .draftModel, .loopAdapterPath, .revision, .draftRevision,
              .modelCacheDirectory, .huggingFaceToken, .chatTemplatePath:
             return .model
         case .host, .port, .allowedHosts, .allowedOrigins:
@@ -85,6 +85,7 @@ struct SettingsDerivedInputs: Equatable, Hashable {
     let visionProjectorPath: String
     let languageOnly: Bool
     let draftModel: String
+    let loopAdapterPath: String
     let chatTemplatePath: String
 
     init(_ config: ServerConfiguration.Config) {
@@ -94,6 +95,7 @@ struct SettingsDerivedInputs: Equatable, Hashable {
         visionProjectorPath = config.visionProjectorPath
         languageOnly = config.languageOnly
         draftModel = config.draftModel
+        loopAdapterPath = config.loopAdapterPath
         chatTemplatePath = config.chatTemplatePath
     }
 }
@@ -104,13 +106,14 @@ enum SettingsPathField: Hashable {
     case model
     case visionProjector
     case draft
+    case loopAdapter
     case chatTemplate
     case cacheDirectory
     case logDirectory
 
     var choosesDirectory: Bool {
         switch self {
-        case .draft, .cacheDirectory, .logDirectory: return true
+        case .draft, .loopAdapter, .cacheDirectory, .logDirectory: return true
         case .splash, .model, .visionProjector, .chatTemplate: return false
         }
     }
@@ -128,7 +131,7 @@ enum SettingsPathField: Hashable {
         case .model: return .model
         case .visionProjector: return .visionProjector
         case .draft: return .draft
-        case .chatTemplate, .cacheDirectory, .logDirectory: return nil
+        case .loopAdapter, .chatTemplate, .cacheDirectory, .logDirectory: return nil
         }
     }
 }

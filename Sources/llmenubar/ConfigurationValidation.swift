@@ -16,6 +16,7 @@ struct SplashDerivedState: Equatable, Sendable {
     var modelIssue: SplashModel.LocalModelIssue?
     var visionProjectorIssue: String?
     var draftIssue: String?
+    var loopAdapterIssue: String?
     var chatTemplateIssue: String?
     /// What `ModelFamily.identity(ofLocalPath:)` read of the local model.
     var localModelIdentity: String?
@@ -39,6 +40,14 @@ struct SplashDerivedState: Equatable, Sendable {
             let path = PathText.expandingTilde(config.chatTemplatePath)
             if !FileManager.default.isReadableRegularFile(atPath: path) {
                 state.chatTemplateIssue = "Choose a readable chat template file."
+            }
+        }
+
+        if PathText.isAbsolute(config.loopAdapterPath) {
+            let path = PathText.expandingTilde(config.loopAdapterPath)
+            var isDirectory: ObjCBool = false
+            if !(FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue) {
+                state.loopAdapterIssue = "Choose the folder of a loop adapter."
             }
         }
 
@@ -93,7 +102,7 @@ extension ServerConfiguration.Config {
     /// otherwise just silently hide the error.
     enum Field: String, CaseIterable, Hashable {
         case splashPath
-        case huggingFaceModel, modelPath, localModelName, visionProjectorPath, draftModel, revision, draftRevision
+        case huggingFaceModel, modelPath, localModelName, visionProjectorPath, draftModel, loopAdapterPath, revision, draftRevision
         case modelCacheDirectory, chatTemplatePath
         case host, port, allowedHosts, allowedOrigins, apiKey, huggingFaceToken
         case maxMemory, maxContext, pleMemory, expertMemory, sparseKVMemory, idleRelease, weights, activations, cachedStates, recalibrateANE
@@ -156,6 +165,13 @@ extension ServerConfiguration.Config {
                 fail(.draftModel, "Choose the draft folder with the Choose button.")
             } else if !SplashModel.isRepositoryID(draftModel) {
                 fail(.draftModel, "Enter a draft as owner/repo or choose its folder.")
+            }
+        }
+        if !loopAdapterPath.isEmpty {
+            if !PathText.isAbsolute(loopAdapterPath) {
+                fail(.loopAdapterPath, "Choose the adapter folder with the Choose button.")
+            } else if let issue = derived.loopAdapterIssue {
+                fail(.loopAdapterPath, issue)
             }
         }
         func checkRevision(_ value: String, field: Field) {
@@ -368,6 +384,7 @@ extension ServerConfiguration.Config {
         }
         add(.visionProjectorPath, "--mmproj", when: modelSource == .local && !languageOnly && !visionProjectorPath.isEmpty)
         add(.draftModel, "--draft-model", when: !draftModel.isEmpty)
+        add(.loopAdapterPath, "--loop-adapter", when: !loopAdapterPath.isEmpty)
         add(.revision, "--revision", when: modelSource == .huggingFace && !revision.isEmpty)
         add(.allowedHosts, "--allowed-host", when: !SplashOptionValues.items(allowedHosts).isEmpty)
         add(.allowedOrigins, "--allowed-origin", when: !SplashOptionValues.items(allowedOrigins).isEmpty)
