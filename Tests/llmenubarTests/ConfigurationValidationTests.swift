@@ -618,6 +618,14 @@ final class ConfigurationValidationTests: XCTestCase {
         config.loopAdapterPath = directory.path
         XCTAssertNotNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "a folder that is not there")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        XCTAssertNotNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "Splash refuses a folder without loop_adapter_mlx.json")
+        try Data("{}".utf8).write(to: directory.appendingPathComponent(SplashOptionValues.loopAdapterManifest))
+        XCTAssertEqual(
+            SplashDerivedState.compute(for: config).loopAdapterIssue,
+            "Choose a folder that holds loop_adapter_mlx.safetensors, such as default_t3.",
+            "the engine stops a server whose adapter has no weights, after Splash's parser took the folder"
+        )
+        try Data().write(to: directory.appendingPathComponent(SplashOptionValues.loopAdapterWeights))
         XCTAssertNil(SplashDerivedState.compute(for: config).loopAdapterIssue)
 
         let file = directory.appendingPathComponent("adapter.safetensors")

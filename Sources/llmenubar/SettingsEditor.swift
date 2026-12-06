@@ -304,6 +304,7 @@ final class SettingsEditor: ObservableObject {
         draft.visionProjectorPath = restoration.visionProjector
         draft.draftModel = restoration.draft
         draft.draftRevision = restoration.draftRevision
+        draft.loopAdapterPath = restoration.loopAdapter
         requestDerivedRefresh()
         showNotice(restoration.message)
     }

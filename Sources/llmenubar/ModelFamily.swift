@@ -97,7 +97,52 @@ enum ModelFamily {
     static func key(localPath path: String) -> String? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        var name = PathText.fileName(of: PathText.expandingTilde(trimmed))
+        let path = PathText.expandingTilde(trimmed)
+        let fileName = PathText.fileName(of: path)
+        if let key = familyName(fileName) { return key }
+        // A nameless file, `.gguf`, has no family.
+        guard fileName.lowercased() != ".gguf" else { return nil }
+        // A folder named for its quantization alone, `UD-Q4_K_M`, as a
+        // Hugging Face repository lays them out, belongs to the family of the
+        // folder above it, past a snapshot's own hash, when that one names a
+        // model: a cache's `models--owner--repo`, a `-GGUF` folder, or a name
+        // with a model's name and size, `Qwen4-35B-A3B`. A folder such as
+        // `models` or `35B` holds any model, so a quantization folder in it
+        // is a family of its own, named by its path: two models never share a
+        // key, and the files of one never go to the other. Only the first
+        // folder above decides; a name further up is not the model's.
+        var parent: String?
+        for component in path.split(separator: "/").dropLast().reversed() {
+            let part = String(component)
+            let isHash = part.range(of: #"^[0-9a-f]{32,}$"#, options: .regularExpression) != nil
+            if part == "snapshots" || part == "blobs" || isHash { continue }
+            parent = part
+            break
+        }
+        if let parent {
+            if parent.hasPrefix("models--") {
+                if let key = familyName(String(parent.components(separatedBy: "--").last ?? parent)) { return key }
+            } else if namesAModel(parent), let key = familyName(parent) {
+                return key
+            }
+        }
+        return "folder:" + (path as NSString).standardizingPath.lowercased()
+    }
+
+    /// Whether a folder's name says which model it holds: `Qwen3.8-Flash-Next-GGUF`
+    /// or `Qwen4-35B-A3B`, not `models`, `gguf` or a size alone, `35B`.
+    private static func namesAModel(_ name: String) -> Bool {
+        name.range(of: #"-gguf$"#, options: [.regularExpression, .caseInsensitive]) != nil
+            || name.range(
+                of: #"^[A-Za-z]{3,}[A-Za-z0-9.]*[-_. ]A?\d+(?:\.\d+)?B(?:$|[-_. ])"#,
+                options: [.regularExpression, .caseInsensitive]
+            ) != nil
+    }
+
+    /// `Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf` -> `qwen3.8-flash-next`.
+    /// Nil for a name that is only a quantization, such as `UD-Q4_K_M`.
+    private static func familyName(_ fileName: String) -> String? {
+        var name = fileName
         if name.lowercased().hasSuffix(".gguf") { name.removeLast(5) }
         // Shard `-00001-of-00004`, then any run of quantization and format
         // tags: `-UD-Q4_K_XL`, `-Q8_0`, `-IQ3_XXS`, `-BF16`, `-4bit`, `-GGUF`.
@@ -109,7 +154,9 @@ enum ModelFamily {
             name.removeSubrange(range)
         }
         let key = name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "-_. "))
-        return key.isEmpty ? nil : key
+        let onlyAQuantization = #"^(?:ud[-_.])?(?:i?q\d[a-z0-9_]*|bf16|f16|f32|mxfp4|nvfp4|\d{1,2}bit|ud)$"#
+        if key.isEmpty || key.range(of: onlyAQuantization, options: .regularExpression) != nil { return nil }
+        return key
     }
 }
 
@@ -122,11 +169,13 @@ struct ModelFamilyMemory: Codable, Equatable {
         var visionProjector = ""
         var draft = ""
         var draftRevision = ""
+        var loopAdapter = ""
 
-        init(visionProjector: String = "", draft: String = "", draftRevision: String = "") {
+        init(visionProjector: String = "", draft: String = "", draftRevision: String = "", loopAdapter: String = "") {
             self.visionProjector = visionProjector
             self.draft = draft
             self.draftRevision = draftRevision
+            self.loopAdapter = loopAdapter
         }
 
         /// A memory saved before a value was kept reads as blank for it.
@@ -135,6 +184,7 @@ struct ModelFamilyMemory: Codable, Equatable {
             visionProjector = try c.decodeIfPresent(String.self, forKey: .visionProjector) ?? ""
             draft = try c.decodeIfPresent(String.self, forKey: .draft) ?? ""
             draftRevision = try c.decodeIfPresent(String.self, forKey: .draftRevision) ?? ""
+            loopAdapter = try c.decodeIfPresent(String.self, forKey: .loopAdapter) ?? ""
         }
     }
 
@@ -158,7 +208,8 @@ struct ModelFamilyMemory: Codable, Equatable {
                 ? config.visionProjectorPath.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             draft: config.draftModel.trimmingCharacters(in: .whitespacesAndNewlines),
             draftRevision: config.usesDraftRepository
-                ? config.draftRevision.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                ? config.draftRevision.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            loopAdapter: config.loopAdapterPath.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
 
@@ -181,8 +232,15 @@ struct ModelFamilyMemory: Codable, Equatable {
         let visionProjector: String
         let draft: String
         let draftRevision: String
+        let loopAdapter: String
         /// What to tell the user happened.
         let message: String
+    }
+
+    /// `a`, `a and b`, `a, b and c`.
+    private static func list(_ items: [String]) -> String {
+        guard let last = items.last, items.count > 1 else { return items.first ?? "" }
+        return items.dropLast().joined(separator: ", ") + " and " + last
     }
 
     func restoration(for family: String, current config: ServerConfiguration.Config) -> Restoration? {
@@ -193,28 +251,31 @@ struct ModelFamilyMemory: Codable, Equatable {
         let oldRevision = config.usesDraftRepository ? config.draftRevision : ""
         let oldDraft = [config.draftModel, oldRevision]
         let newDraft = [target.draft, target.draftRevision]
-        guard target.visionProjector != oldProjector || newDraft != oldDraft else { return nil }
+        guard target.visionProjector != oldProjector || newDraft != oldDraft
+            || target.loopAdapter != config.loopAdapterPath else { return nil }
 
         var restored: [String] = []
         var cleared: [String] = []
         for (name, old, new) in [
             ("vision projector", [oldProjector], [target.visionProjector]),
             ("draft", oldDraft, newDraft),
+            ("loop adapter", [config.loopAdapterPath], [target.loopAdapter]),
         ] where old != new {
             if new.allSatisfy(\.isEmpty) { cleared.append(name) } else { restored.append(name) }
         }
         var sentences: [String] = []
         if !restored.isEmpty {
-            sentences.append("Restored the \(restored.joined(separator: " and ")) last used with this model.")
+            sentences.append("Restored the \(Self.list(restored)) last used with this model.")
         }
         if !cleared.isEmpty {
             let verb = cleared.count == 1 ? "belongs" : "belong"
-            sentences.append("Cleared the \(cleared.joined(separator: " and ")), which \(verb) to the previous model.")
+            sentences.append("Cleared the \(Self.list(cleared)), which \(verb) to the previous model.")
         }
         return Restoration(
             visionProjector: target.visionProjector,
             draft: target.draft,
             draftRevision: target.draftRevision,
+            loopAdapter: target.loopAdapter,
             message: sentences.joined(separator: " ")
         )
     }

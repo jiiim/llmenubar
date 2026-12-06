@@ -48,6 +48,10 @@ struct SplashDerivedState: Equatable, Sendable {
             var isDirectory: ObjCBool = false
             if !(FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue) {
                 state.loopAdapterIssue = "Choose the folder of a loop adapter."
+            } else if let missing = SplashOptionValues.loopAdapterFiles.first(where: {
+                !FileManager.default.isReadableRegularFile(atPath: (path as NSString).appendingPathComponent($0))
+            }) {
+                state.loopAdapterIssue = "Choose a folder that holds \(missing), such as default_t3."
             }
         }
 

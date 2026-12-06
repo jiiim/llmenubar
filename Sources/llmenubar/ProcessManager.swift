@@ -156,10 +156,15 @@ final class ProcessManager {
             }
         }
         let adapter = PathText.expandingTilde(configuration.loopAdapterPath)
-        var adapterIsDirectory: ObjCBool = false
-        if !adapter.isEmpty,
-           !(FileManager.default.fileExists(atPath: adapter, isDirectory: &adapterIsDirectory) && adapterIsDirectory.boolValue) {
-            return failLaunch("loop adapter folder not found at \(adapter)")
+        if !adapter.isEmpty {
+            var adapterIsDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: adapter, isDirectory: &adapterIsDirectory), adapterIsDirectory.boolValue else {
+                return failLaunch("loop adapter folder not found at \(adapter)")
+            }
+            for file in SplashOptionValues.loopAdapterFiles
+            where !FileManager.default.isReadableRegularFile(atPath: (adapter as NSString).appendingPathComponent(file)) {
+                return failLaunch("\(file) not readable in the loop adapter folder at \(adapter)")
+            }
         }
         let template = PathText.expandingTilde(configuration.chatTemplatePath)
         if !template.isEmpty, !FileManager.default.isReadableRegularFile(atPath: template) {

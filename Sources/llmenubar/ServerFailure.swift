@@ -103,7 +103,10 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         // What only one pane sets is named first, so a message that also says
         // "model" in passing still opens the pane that can fix it.
         if lowercased.contains("socket") { return .server }
-        if lowercased.contains("chat template") { return .model }
+        if lowercased.contains("chat template") || lowercased.contains("loop adapter")
+            || lowercased.contains("--loop-adapter") {
+            return .model
+        }
         if lowercased.contains("--cache-history-spacing") || lowercased.contains("--max-cache-disk")
             || lowercased.contains("--persistent-cache") || lowercased.contains("--cache-dir")
             || lowercased.contains("ssd cache") {

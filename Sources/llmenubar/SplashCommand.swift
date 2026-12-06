@@ -48,11 +48,11 @@ enum SplashCommand {
         if !config.draftModel.isEmpty {
             args += ["--draft-model", PathText.expandingTilde(config.draftModel)]
         }
-        if !config.loopAdapterPath.isEmpty {
-            args += ["--loop-adapter", PathText.expandingTilde(config.loopAdapterPath)]
-        }
         if config.usesDraftRepository {
             valued("--draft-revision", config.draftRevision, into: &args)
+        }
+        if !config.loopAdapterPath.isEmpty {
+            args += ["--loop-adapter", PathText.expandingTilde(config.loopAdapterPath)]
         }
         if config.languageOnly { args.append("--language-only") }
         if config.offline { args.append("--offline") }

@@ -10,6 +10,14 @@ import Foundation
 /// Every option here is optional: a blank field leaves the option off the
 /// command line and Splash chooses.
 enum SplashOptionValues {
+    /// The files `--loop-adapter` needs in its folder. Splash's argument
+    /// parser refuses a folder without the manifest; the engine, once the
+    /// model has loaded, one without the weights, which would stop a server
+    /// that is serving.
+    static let loopAdapterManifest = "loop_adapter_mlx.json"
+    static let loopAdapterWeights = "loop_adapter_mlx.safetensors"
+    static let loopAdapterFiles = [loopAdapterManifest, loopAdapterWeights]
+
     /// The words Splash takes for "choose for me" in the options that have it.
     static func isAuto(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespaces).lowercased() == "auto"

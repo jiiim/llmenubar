@@ -12,7 +12,9 @@ import XCTest
 ///     LLMENUBAR_LIVE_MODEL=unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M \
 ///     swift test --filter LiveSplashTests
 ///
-/// The model must already be installed: the launch is offline.
+/// The model must already be installed: the launch is offline. To serve it
+/// with a loop adapter (Splash 1.7.7 and later, a Qwen4-35B-A3B model), add
+/// `LLMENUBAR_LIVE_LOOP_ADAPTER=/path/to/mlx/default_t3`.
 @MainActor
 final class LiveSplashTests: XCTestCase {
     @MainActor private final class HTTPResult {
@@ -49,6 +51,7 @@ final class LiveSplashTests: XCTestCase {
         config.offline = true
         config.port = 8_791
         config.maxMemory = environment["LLMENUBAR_LIVE_MEMORY"] ?? "24G"
+        config.loopAdapterPath = environment["LLMENUBAR_LIVE_LOOP_ADAPTER"] ?? ""
         config.logPath = directory.appendingPathComponent("splash.log").path
         configuration.replace(with: config)
         configuration.setShowsPerformanceInMenuBar(true)
@@ -116,6 +119,9 @@ final class LiveSplashTests: XCTestCase {
         let log = try String(contentsOfFile: config.logPath, encoding: .utf8)
         XCTAssertTrue(log.contains("Ready ·"))
         XCTAssertTrue(log.contains("Done ·"))
+        if let keep = environment["LLMENUBAR_LIVE_KEEP_LOG"] {
+            try log.write(toFile: keep, atomically: true, encoding: .utf8)
+        }
     }
 
     /// The options of 1.7.0 are flagged exactly where the engine's own help
@@ -415,6 +421,64 @@ final class LiveSplashTests: XCTestCase {
             !output.contains("cannot bind unix:"), derived.build.supportsUnixSocket,
             "Splash \(derived.build.displayVersion ?? "?") said: \(output.prefix(300))"
         )
+    }
+
+    /// Splash 1.7.7's argument parser takes a loop adapter folder if it holds
+    /// `loop_adapter_mlx.json`; the engine then stops the server for a folder
+    /// without `loop_adapter_mlx.safetensors`. The app refuses every folder the
+    /// parser refuses, and also the one without the weights. Ask the real
+    /// parser: it rejects the folder at the arguments, or gets on to the model,
+    /// which does not exist. An engine without the option is skipped.
+    func testTheAppRefusesEveryLoopAdapterFolderTheEngineParserRefuses() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        var config = ServerConfiguration.Config()
+        config.splashPath = splash
+        config.huggingFaceModel = "owner/does-not-exist:Q4"
+        config.offline = true
+        config.port = 8_795
+        guard SplashDerivedState.compute(for: config).build.serveFlags.contains("--loop-adapter")
+        else { throw XCTSkip("this Splash has no --loop-adapter") }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmb-adapter-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bare = root.appendingPathComponent("bare")
+        let manifestOnly = root.appendingPathComponent("manifest-only")
+        let complete = root.appendingPathComponent("default_t3")
+        for folder in [bare, manifestOnly, complete] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        for folder in [manifestOnly, complete] {
+            try Data("{}".utf8).write(to: folder.appendingPathComponent(SplashOptionValues.loopAdapterManifest))
+        }
+        try Data().write(to: complete.appendingPathComponent(SplashOptionValues.loopAdapterWeights))
+
+        for (folder, parserRefuses, appRefuses) in [(bare, true, true), (manifestOnly, false, true), (complete, false, false)] {
+            config.loopAdapterPath = folder.path
+            XCTAssertEqual(
+                SplashDerivedState.compute(for: config).loopAdapterIssue != nil, appRefuses,
+                "app: \(folder.lastPathComponent)"
+            )
+
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher.executable)
+            process.arguments = launcher.leadingArguments + SplashCommand.arguments(configuration: config)
+            process.environment = SplashCommand.launchEnvironment(configuration: config, launcher: launcher)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            XCTAssertEqual(
+                output.contains("must name a folder holding \(SplashOptionValues.loopAdapterManifest)"), parserRefuses,
+                "\(folder.lastPathComponent): Splash said: \(output.suffix(300))"
+            )
+        }
     }
 
     /// Splash refuses a launch that carries an effort for every request and the

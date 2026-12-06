@@ -274,6 +274,33 @@ final class ProcessLaunchTests: XCTestCase {
         XCTAssertNotNil(manager.launch(configuration: config), "a text-only launch never reads the projector")
     }
 
+    func testLaunchChecksTheLoopAdapterFolderAndItsManifest() throws {
+        let directory = try makeDirectory("adapter")
+        let splash = try makeScript(in: directory, "exec /bin/sleep 5")
+        var config = configuration(splash: splash, in: directory)
+        config.port = 8_123
+        let adapter = directory.appendingPathComponent("default_t3")
+        config.loopAdapterPath = adapter.path
+
+        let manager = ProcessManager()
+        defer { if manager.isProcessRunning { manager.terminate() } }
+        var failure: String?
+        manager.onLaunchFailure = { failure = $0 }
+        XCTAssertNil(manager.launch(configuration: config))
+        XCTAssertEqual(failure, "loop adapter folder not found at \(adapter.path)")
+
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+        XCTAssertNil(manager.launch(configuration: config))
+        XCTAssertEqual(failure, "loop_adapter_mlx.json not readable in the loop adapter folder at \(adapter.path)")
+
+        try Data("{}".utf8).write(to: adapter.appendingPathComponent("loop_adapter_mlx.json"))
+        XCTAssertNil(manager.launch(configuration: config))
+        XCTAssertEqual(failure, "loop_adapter_mlx.safetensors not readable in the loop adapter folder at \(adapter.path)")
+
+        try Data().write(to: adapter.appendingPathComponent("loop_adapter_mlx.safetensors"))
+        XCTAssertNotNil(manager.launch(configuration: config))
+    }
+
     func testLaunchCreatesTheChosenCacheFolderOwnerOnly() throws {
         let directory = try makeDirectory("cache")
         let splash = try makeScript(in: directory, "exec /bin/sleep 5")

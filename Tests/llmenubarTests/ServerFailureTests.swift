@@ -138,6 +138,11 @@ final class ServerFailureTests: XCTestCase {
         let cases: [(message: String, pane: ServerSettingsDestination)] = [
             ("A server already holds the socket /tmp/s.sock. An engine from an earlier session may still be running", .server),
             ("chat template not readable at /tmp/chat.jinja", .model),
+            ("loop_adapter_mlx.json not readable in the loop adapter folder at /tmp/default_t3", .model),
+            ("loop adapter folder not found at /tmp/default_t3", .model),
+            ("error: argument --loop-adapter: must name a folder holding loop_adapter_mlx.json", .model),
+            ("a loop adapter runs on a Qwen4 target alone", .model),
+            ("Invalid server configuration: This engine has no --loop-adapter option. Update the engine, or clear this setting.", .model),
             ("the custom chat template serves no request: its prompts for the model do not end with a generation prompt", .model),
             ("Invalid server configuration: This engine has no --cached-states option. Update the engine, or clear this setting.", .memory),
             ("Invalid server configuration: This engine has no --reasoning-effort option. Update the engine, or clear this setting.", .requests),

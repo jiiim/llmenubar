@@ -85,6 +85,93 @@ final class ModelFamilyTests: XCTestCase {
         )
     }
 
+    func testALoopAdapterBelongsToItsModelFamily() throws {
+        var qwen4 = local("/m/Qwen4-35B-A3B-UD-Q4_K_M.gguf")
+        qwen4.loopAdapterPath = "/a/default_t3"
+        var memory = ModelFamilyMemory()
+        memory.record(qwen4)
+
+        // On another model the adapter is cleared, and Splash would refuse it.
+        var current = qwen4
+        current.modelPath = "/m/Qwen3.8-27B-Q4_K_M.gguf"
+        let cleared = try XCTUnwrap(memory.restoration(for: "qwen3.8-27b", current: current))
+        XCTAssertEqual(cleared.loopAdapter, "")
+        XCTAssertEqual(cleared.message, "Cleared the loop adapter, which belongs to the previous model.")
+
+        // Back on Qwen4 it returns.
+        current.loopAdapterPath = ""
+        let back = try XCTUnwrap(memory.restoration(for: ModelFamily.key(of: qwen4) ?? "", current: current))
+        XCTAssertEqual(back.loopAdapter, "/a/default_t3")
+        XCTAssertEqual(back.message, "Restored the loop adapter last used with this model.")
+
+        // Three at once read as a list, not as "and" twice.
+        var all = local("/m/Qwen3.8-27B-Q4_K_M.gguf", projector: "/m/mmproj.gguf", draft: "/d/draft")
+        all.loopAdapterPath = "/a/default_t3"
+        XCTAssertEqual(
+            memory.restoration(for: "qwen3.8-27b", current: all)?.message,
+            "Cleared the vision projector, draft and loop adapter, which belong to the previous model."
+        )
+
+        // A memory saved before the adapter existed reads as none.
+        let old = Data(#"{"byFamily":{"x":{"visionProjector":"","draft":""}}}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ModelFamilyMemory.self, from: old).companions(for: "x")?.loopAdapter, "")
+    }
+
+    func testAFolderNamedForItsQuantizationTakesTheFamilyOfTheFoldersAboveIt() throws {
+        let cache = "/h/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567"
+        XCTAssertEqual(ModelFamily.key(localPath: cache + "/UD-Q4_K_M"), "qwen4-35b-a3b")
+        XCTAssertEqual(ModelFamily.key(localPath: "/m/Qwen3.8-Flash-Next-GGUF/UD-Q4_K_XL"), "qwen3.8-flash-next")
+        XCTAssertEqual(ModelFamily.key(localPath: "/m/Qwen4-35B-A3B/Q8_0/model.Q8_0.gguf"), "model")
+        XCTAssertEqual(ModelFamily.key(localPath: "/m/Qwen4-35B-A3B/Q8_0"), "qwen4-35b-a3b")
+        XCTAssertEqual(ModelFamily.key(localPath: "/m/Qwen3.8-27B-Q4_K_M.gguf"), "qwen3.8-27b", "a name with a model in it is unchanged")
+        XCTAssertNil(ModelFamily.key(localPath: "/m/.gguf"))
+
+        // A generic folder above says nothing of the model: each quantization
+        // folder is a family of its own, so Qwen4's adapter never stays on
+        // Flash Next's shards.
+        let qwen4Shards = "/m/models/UD-Q4_K_M"
+        let flashShards = "/m/models/UD-Q4_K_XL"
+        XCTAssertNotEqual(ModelFamily.key(localPath: qwen4Shards), ModelFamily.key(localPath: flashShards))
+        XCTAssertNotNil(ModelFamily.key(localPath: qwen4Shards))
+        XCTAssertNotEqual(ModelFamily.key(localPath: "/a/models/UD-Q4_K_M"), ModelFamily.key(localPath: "/b/models/UD-Q4_K_M"))
+        // A size alone names no model, and only the folder directly above decides.
+        for (first, second) in [
+            ("/m/35B/models/UD-Q4_K_M", "/m/35B/models/UD-Q4_K_XL"),
+            ("/m/models/35B/UD-Q4_K_M", "/m/models/35B/UD-Q4_K_XL"),
+            ("/m/Qwen4-35B-A3B/models/UD-Q4_K_M", "/m/Qwen4-35B-A3B/models/UD-Q4_K_XL"),
+            ("/m/abcd-123B-ef/models/UD-Q4_K_M", "/m/abcd-123B-ef/models/UD-Q4_K_XL"),
+        ] {
+            XCTAssertNotEqual(ModelFamily.key(localPath: first), ModelFamily.key(localPath: second), first)
+            XCTAssertEqual(ModelFamily.key(localPath: first)?.hasPrefix("folder:"), true, first)
+        }
+        XCTAssertEqual(ModelFamily.key(localPath: "/m/Qwen4-35B-A3B/UD-Q4_K_M"), "qwen4-35b-a3b")
+        XCTAssertEqual(ModelFamily.key(localPath: "/m/Qwen3.8-27B/UD-Q4_K_M"), "qwen3.8-27b")
+        XCTAssertEqual(ModelFamily.key(localPath: "/m/models/Qwen4-35B-A3B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/UD-Q4_K_M"), "qwen4-35b-a3b")
+        var generic = local(qwen4Shards)
+        generic.loopAdapterPath = "/a/default_t3"
+        var genericMemory = ModelFamilyMemory()
+        genericMemory.record(generic)
+        let flashOnGeneric = local(flashShards)
+        var withAdapter = flashOnGeneric
+        withAdapter.loopAdapterPath = "/a/default_t3"
+        XCTAssertEqual(
+            try XCTUnwrap(genericMemory.restoration(for: try XCTUnwrap(ModelFamily.key(of: flashOnGeneric)), current: withAdapter)).loopAdapter,
+            ""
+        )
+
+        // Switching between two such folders is a switch of family: the
+        // Qwen4 adapter does not go on to the Flash Next folder.
+        var qwen4 = local(cache + "/UD-Q4_K_M")
+        qwen4.loopAdapterPath = "/a/default_t3"
+        var memory = ModelFamilyMemory()
+        memory.record(qwen4)
+        var flash = qwen4
+        flash.modelPath = "/m/Qwen3.8-Flash-Next-GGUF/UD-Q4_K_XL"
+        XCTAssertNotEqual(ModelFamily.key(of: qwen4), ModelFamily.key(of: flash))
+        let restoration = try XCTUnwrap(memory.restoration(for: try XCTUnwrap(ModelFamily.key(of: flash)), current: flash))
+        XCTAssertEqual(restoration.loopAdapter, "")
+    }
+
     func testAFamilyNeverAppliedStartsWithNoProjectorOrDraft() throws {
         let memory = ModelFamilyMemory()
         let current = local("/m/New-Model.gguf", projector: "/m/old-mmproj.gguf", draft: "/d/old")
@@ -214,8 +301,9 @@ final class ModelFamilyTests: XCTestCase {
         XCTAssertEqual(identity, "qwen4-35b-a3b")
         XCTAssertTrue(ModelFamily.isQwen4(local(shards.path), localIdentity: identity))
         XCTAssertFalse(ModelFamily.isInkling(local(shards.path), localIdentity: identity))
-        // The key saved preferences are filed under is the path's name, as it was.
-        XCTAssertEqual(ModelFamily.key(localPath: shards.path), "ud")
+        // A folder named by its quantization alone, in a folder that names no model, is its own family.
+        XCTAssertEqual(ModelFamily.key(localPath: shards.path)?.hasPrefix("folder:"), true)
+        XCTAssertEqual(ModelFamily.key(localPath: shards.path)?.hasSuffix("/elsewhere/ud-q4_k_m"), true)
 
         // An MLX snapshot, named by its hash, with the architecture in config.json.
         let mlx = try make("elsewhere/abc123", files: [
