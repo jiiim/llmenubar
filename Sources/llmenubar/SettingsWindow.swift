@@ -467,8 +467,9 @@ struct SettingsView: View {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = field.choosesDirectory
         // The log and cache folders default inside ~/Library, which Finder
-        // does not list, so the panel has to show them.
-        panel.showsHiddenFiles = field == .cacheDirectory || field == .logDirectory
+        // does not list, so the panel has to show them. So does the Hugging
+        // Face cache, in ~/.cache, where a loop adapter is looked for.
+        panel.showsHiddenFiles = field == .cacheDirectory || field == .logDirectory || field == .loopAdapter
         if field == .visionProjector || field == .model,
            let ggufType = UTType(filenameExtension: "gguf", conformingTo: .data) {
             panel.allowedContentTypes = field == .model ? [ggufType, .folder] : [ggufType]
@@ -482,25 +483,13 @@ struct SettingsView: View {
         applyPickedPath(field, path: url.path)
     }
 
-    /// Open the panel where the current selection lives. A configured folder
-    /// that has yet to be created falls back to its nearest existing parent
-    /// rather than dropping the user somewhere unrelated.
     func panelStartDirectory(for field: SettingsPathField) -> URL? {
-        // A draft may hold a repository ID, which is no place on this Mac.
-        guard PathText.isAbsolute(storedPath(for: field)) else { return nil }
-        let current = PathText.expandingTilde(storedPath(for: field))
-        var candidate = field.choosesDirectory
-            ? current
-            : (current as NSString).deletingLastPathComponent
-        while !candidate.isEmpty, candidate != "/" {
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: candidate, isDirectory: &isDirectory),
-               isDirectory.boolValue {
-                return URL(fileURLWithPath: candidate)
-            }
-            candidate = (candidate as NSString).deletingLastPathComponent
-        }
-        return nil
+        field.panelStartDirectory(
+            stored: storedPath(for: field),
+            huggingFaceCache: ModelCache.effectiveLocation(
+                setting: draft.modelCacheDirectory, environmentText: draft.environment
+            ).path
+        )
     }
 
     func copyText(_ text: String) {

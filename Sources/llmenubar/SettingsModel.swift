@@ -125,6 +125,33 @@ enum SettingsPathField: Hashable {
     /// names: a projector or draft is made for one family's models.
     var isFamilySpecific: Bool { self == .visionProjector || self == .draft }
 
+    /// Where the panel for this row opens. It opens where the current
+    /// selection lives; a folder yet to be made falls back to its nearest
+    /// existing parent rather than dropping the user somewhere unrelated. A
+    /// loop adapter not chosen yet opens in the Hugging Face cache, where
+    /// `hf download` puts it, and a draft may hold a repository ID, which is
+    /// no place on this Mac.
+    func panelStartDirectory(stored: String, huggingFaceCache: String) -> URL? {
+        func nearestFolder(from path: String) -> URL? {
+            var candidate = path
+            while !candidate.isEmpty, candidate != "/" {
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: candidate, isDirectory: &isDirectory),
+                   isDirectory.boolValue {
+                    return URL(fileURLWithPath: candidate)
+                }
+                candidate = (candidate as NSString).deletingLastPathComponent
+            }
+            return nil
+        }
+        if PathText.isAbsolute(stored) {
+            let current = PathText.expandingTilde(stored)
+            let start = choosesDirectory ? current : (current as NSString).deletingLastPathComponent
+            if let folder = nearestFolder(from: start) { return folder }
+        }
+        return self == .loopAdapter ? nearestFolder(from: huggingFaceCache) : nil
+    }
+
     var recentField: RecentSelections.Field? {
         switch self {
         case .splash: return .splash
