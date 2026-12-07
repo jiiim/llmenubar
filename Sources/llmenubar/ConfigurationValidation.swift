@@ -104,12 +104,20 @@ struct SplashDerivedState: Equatable, Sendable {
         return issues
     }
 
+    /// Runs the Splash at a path and reports what it is.
+    typealias SplashInspector = @Sendable (String) -> (build: SplashBuild, issue: String?)
+
     /// Read everything `config` names. Blocks; call it off the main thread.
-    static func compute(for config: ServerConfiguration.Config) -> SplashDerivedState {
+    /// `inspecting` runs the Splash the configuration names; a test passes a
+    /// stub so the verdict does not follow the Splash installed on the machine.
+    static func compute(
+        for config: ServerConfiguration.Config,
+        inspecting inspect: SplashInspector = { inspectSplash(atPath: $0) }
+    ) -> SplashDerivedState {
         var state = SplashDerivedState()
 
         if config.hasSplash {
-            (state.build, state.splashIssue) = inspectSplash(atPath: config.splashPath)
+            (state.build, state.splashIssue) = inspect(config.splashPath)
         }
 
         if !config.chatTemplatePath.isEmpty {

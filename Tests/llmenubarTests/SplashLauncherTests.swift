@@ -118,6 +118,7 @@ final class SplashLauncherTests: XCTestCase {
         var config = ServerConfiguration.Config()
         config.splashPath = app.path
         config.huggingFaceModel = "owner/repo:Q4"
+        config.port = TestHost.freePort()
         config.logPath = directory.appendingPathComponent("server.log").path
         let manager = ProcessManager()
         defer { if manager.isProcessRunning { manager.terminate() } }

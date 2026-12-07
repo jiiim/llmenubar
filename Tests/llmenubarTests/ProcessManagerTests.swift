@@ -12,6 +12,7 @@ import XCTest
 private func validConfig() -> ServerConfiguration.Config {
     var config = ServerConfiguration.Config()
     config.huggingFaceModel = "owner/repo:Q4"
+    config.port = TestHost.freePort()
     return config
 }
 

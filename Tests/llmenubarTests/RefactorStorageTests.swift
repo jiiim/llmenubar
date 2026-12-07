@@ -148,7 +148,7 @@ final class RefactorStorageTests: XCTestCase {
         try place("RadixArk/Qwen4-35B-A3B-Dflash2", commit: draftCommit, file: "model.safetensors")
 
         var config = ServerConfiguration.Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.modelSource = .huggingFace
         config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
         config.draftModel = "RadixArk/Qwen4-35B-A3B-Dflash2"
@@ -229,7 +229,7 @@ final class RefactorStorageTests: XCTestCase {
 
     func testSplashDataDirectoryChangesTriggerDerivedRefreshWithoutTouchingOtherVars() {
         var base = ServerConfiguration.Config()
-        base.splashPath = "/opt/homebrew/bin/splash"
+        base.splashPath = TestHost.splashPath
         base.modelSource = .huggingFace
         base.huggingFaceModel = "o/m-GGUF:Q4"
         base.offline = true

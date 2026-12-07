@@ -47,7 +47,7 @@ final class EnvironmentAndPlacementTests: XCTestCase {
             XCTAssertFalse(key.unicodeScalars.contains { $0.value <= 32 || $0.value >= 127 })
         }
         var config = ServerConfiguration.Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.huggingFaceModel = "a/b"
         config.apiKey = keys[0]
         XCTAssertNil(config.validationErrors()[.apiKey])

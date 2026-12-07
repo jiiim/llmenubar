@@ -625,7 +625,7 @@ final class ModelCacheTests: XCTestCase {
         // Models directory follows SPLASH_DATA_DIR, source checkout, else Application Support.
         XCTAssertEqual(
             SplashInstallation.modelsDirectory(
-                splashPath: "/opt/homebrew/bin/splash",
+                splashPath: TestHost.splashPath,
                 environmentText: "SPLASH_DATA_DIR=~/custom-splash",
                 process: [:],
                 home: home
@@ -634,7 +634,7 @@ final class ModelCacheTests: XCTestCase {
         )
         XCTAssertNil(
             SplashInstallation.modelsDirectory(
-                splashPath: "/opt/homebrew/bin/splash",
+                splashPath: TestHost.splashPath,
                 environmentText: "SPLASH_DATA_DIR=relative/dir",
                 process: [:],
                 home: home
@@ -1006,7 +1006,7 @@ final class ModelCacheSettingTests: XCTestCase {
 
     func testTheFolderIsCheckedOnlyForHubModels() throws {
         var config = hubConfig(cache: "relative/folder")
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         XCTAssertNotNil(config.validationErrors()[.modelCacheDirectory])
         XCTAssertEqual(SettingsPane.containing(.modelCacheDirectory), .model)
 
@@ -1033,7 +1033,7 @@ final class ModelCacheSettingTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let configuration = ServerConfiguration(defaults: defaults)
         configuration.completeInitialSetup(
-            splashPath: "/opt/homebrew/bin/splash",
+            splashPath: TestHost.splashPath,
             model: .huggingFace("o/r:Q4"),
             modelCacheDirectory: "/Volumes/Models/hf"
         )
@@ -1057,9 +1057,16 @@ final class ModelCacheSettingTests: XCTestCase {
     }
 
     func testFreeSpaceIsNeverMoreThanTheVolumeReportsAsPlainlyAvailable() throws {
+        // The volume's free space moves while the suite runs, so read it before
+        // and after and compare with the larger reading.
+        func plainlyAvailable() throws -> Int64 {
+            let plain = try URL(fileURLWithPath: NSTemporaryDirectory())
+                .resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+            return Int64(try XCTUnwrap(plain))
+        }
+        let before = try plainlyAvailable()
         let free = try XCTUnwrap(ModelCache.freeBytes(at: NSTemporaryDirectory()))
-        let plain = try URL(fileURLWithPath: NSTemporaryDirectory())
-            .resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
-        XCTAssertLessThanOrEqual(free, Int64(try XCTUnwrap(plain)))
+        let after = try plainlyAvailable()
+        XCTAssertLessThanOrEqual(free, max(before, after))
     }
 }

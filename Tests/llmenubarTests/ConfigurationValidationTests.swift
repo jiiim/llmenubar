@@ -10,7 +10,7 @@ final class ConfigurationValidationTests: XCTestCase {
 
     private func valid() -> Config {
         var config = Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
         return config
     }
@@ -596,9 +596,9 @@ final class ConfigurationValidationTests: XCTestCase {
         let file = directory.appendingPathComponent("chat.jinja")
 
         config.chatTemplatePath = file.path
-        XCTAssertNotNil(SplashDerivedState.compute(for: config).chatTemplateIssue, "a file that is not there")
+        XCTAssertNotNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).chatTemplateIssue, "a file that is not there")
         try Data("{{ messages }}".utf8).write(to: file)
-        XCTAssertNil(SplashDerivedState.compute(for: config).chatTemplateIssue)
+        XCTAssertNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).chatTemplateIssue)
 
         var derived = SplashDerivedState()
         derived.chatTemplateIssue = "Choose a readable chat template file."
@@ -620,22 +620,22 @@ final class ConfigurationValidationTests: XCTestCase {
             .appendingPathComponent("llmenubar-adapter-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         config.loopAdapterPath = directory.path
-        XCTAssertNotNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "a folder that is not there")
+        XCTAssertNotNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).loopAdapterIssue, "a folder that is not there")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        XCTAssertNotNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "Splash refuses a folder without loop_adapter_mlx.json")
+        XCTAssertNotNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).loopAdapterIssue, "Splash refuses a folder without loop_adapter_mlx.json")
         try Data("{}".utf8).write(to: directory.appendingPathComponent(SplashOptionValues.loopAdapterManifest))
         XCTAssertEqual(
-            SplashDerivedState.compute(for: config).loopAdapterIssue,
+            SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).loopAdapterIssue,
             "Choose a folder that holds loop_adapter_mlx.safetensors, such as default_t3.",
             "the engine stops a server whose adapter has no weights, after Splash's parser took the folder"
         )
         try Data().write(to: directory.appendingPathComponent(SplashOptionValues.loopAdapterWeights))
-        XCTAssertNil(SplashDerivedState.compute(for: config).loopAdapterIssue)
+        XCTAssertNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).loopAdapterIssue)
 
         let file = directory.appendingPathComponent("adapter.safetensors")
         try Data().write(to: file)
         config.loopAdapterPath = file.path
-        XCTAssertNotNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "a file is not a folder")
+        XCTAssertNotNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).loopAdapterIssue, "a file is not a folder")
 
         var derived = SplashDerivedState()
         derived.loopAdapterIssue = "Choose the folder of a loop adapter."
@@ -699,7 +699,7 @@ final class ConfigurationValidationTests: XCTestCase {
 
         config.loopAdapterPath = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2"
         XCTAssertNil(config.validationErrors()[.loopAdapterPath], "an engine not inspected")
-        XCTAssertNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "there is no folder to read")
+        XCTAssertNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).loopAdapterIssue, "there is no folder to read")
         var derived = SplashDerivedState()
         let flags: Set<String> = ["--model", "--port", "--host"]
         derived.build = SplashBuild(identity: .splash(version: "1.7.6"), serveFlags: flags)

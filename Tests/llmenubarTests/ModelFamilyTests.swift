@@ -361,7 +361,7 @@ final class ModelFamilyTests: XCTestCase {
         var config = ServerConfiguration.Config()
         config.modelSource = .local
         config.modelPath = folder.path
-        let derived = SplashDerivedState.compute(for: config)
+        let derived = SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection)
         XCTAssertEqual(derived.localModelIdentity, "qwen4-35b-a3b")
         config.maxContext = "1024K"
         config.loopAdapterPath = "owner/repo:mlx/default_t3"

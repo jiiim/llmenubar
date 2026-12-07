@@ -103,13 +103,13 @@ final class RecentSelectionsTests: XCTestCase {
 
     func testHubConfigurationsRememberTheExecutableAndTheModel() {
         var config = ServerConfiguration.Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.huggingFaceModel = "a/b:Q4"
         config.modelPath = "/stale/m.gguf"
         XCTAssertEqual(
             RecentSelections.entries(in: config),
             [
-                RecentSelections.Entry(field: .splash, path: "/opt/homebrew/bin/splash"),
+                RecentSelections.Entry(field: .splash, path: TestHost.splashPath),
                 RecentSelections.Entry(field: .huggingFaceModel, path: "a/b:Q4"),
             ]
         )
@@ -120,7 +120,7 @@ final class RecentSelectionsTests: XCTestCase {
         config.huggingFaceModel = "not a model"
         XCTAssertEqual(
             RecentSelections.entries(in: config),
-            [RecentSelections.Entry(field: .splash, path: "/opt/homebrew/bin/splash")],
+            [RecentSelections.Entry(field: .splash, path: TestHost.splashPath)],
             "a name that is no model ID is not remembered"
         )
     }

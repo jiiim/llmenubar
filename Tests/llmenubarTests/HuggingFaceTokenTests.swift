@@ -25,7 +25,7 @@ final class HuggingFaceTokenTests: XCTestCase {
 
     private func base() -> ServerConfiguration.Config {
         var config = ServerConfiguration.Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.modelSource = .huggingFace
         config.huggingFaceModel = "owner/repo:Q4"
         return config
@@ -151,7 +151,7 @@ final class HuggingFaceTokenTests: XCTestCase {
         let defaults = try makeDefaults()
         let store = MemorySecretStore()
         ServerConfiguration(defaults: defaults, secrets: store).completeInitialSetup(
-            splashPath: "/opt/homebrew/bin/splash", model: .huggingFace("a/b:Q4"), huggingFaceToken: " hf_setup \n"
+            splashPath: TestHost.splashPath, model: .huggingFace("a/b:Q4"), huggingFaceToken: " hf_setup \n"
         )
         XCTAssertEqual(try store.read(.huggingFaceToken), "hf_setup")
         XCTAssertEqual(ServerConfiguration(defaults: defaults, secrets: store).snapshot().huggingFaceToken, "hf_setup")

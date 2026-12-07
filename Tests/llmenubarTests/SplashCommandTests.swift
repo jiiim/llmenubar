@@ -8,7 +8,7 @@ import XCTest
 final class SplashCommandTests: XCTestCase {
     private func base() -> ServerConfiguration.Config {
         var config = ServerConfiguration.Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
         return config
     }
@@ -90,7 +90,7 @@ final class SplashCommandTests: XCTestCase {
         config.apiKey = "llm-secret-key"
         config.environment = "SPLASH_CRASH_TRACE=1\nNOTE=two words"
         let preview = SplashCommand.preview(configuration: config)
-        XCTAssertTrue(preview.hasPrefix("SPLASH_CRASH_TRACE=1 NOTE='two words' SPLASH_API_KEY=REDACTED /opt/homebrew/bin/splash serve "), preview)
+        XCTAssertTrue(preview.hasPrefix("SPLASH_CRASH_TRACE=1 NOTE='two words' SPLASH_API_KEY=REDACTED \(TestHost.splashPath) serve "), preview)
         XCTAssertFalse(preview.contains("llm-secret-key"))
     }
 
@@ -439,7 +439,7 @@ final class SplashCommandTests: XCTestCase {
 
     func testThePreviewHidesSecretValuesAndShowsTheRest() {
         var config = ServerConfiguration.Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.huggingFaceModel = "owner/repo:Q4"
         config.environment = "HF_TOKEN=hf_abc123\nSPLASH_CRASH_TRACE=1"
         let preview = SplashCommand.preview(configuration: config)

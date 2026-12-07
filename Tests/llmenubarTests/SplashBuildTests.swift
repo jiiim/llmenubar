@@ -193,18 +193,18 @@ final class SplashBuildTests: XCTestCase {
         config.visionProjectorPath = projector.path
         config.draftModel = directory.appendingPathComponent("no-draft").path
 
-        let state = SplashDerivedState.compute(for: config)
+        let state = SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection)
         XCTAssertNil(state.modelIssue)
         XCTAssertEqual(state.visionProjectorIssue, "That file is not a GGUF.")
         XCTAssertEqual(state.draftIssue, "Choose the folder of a DFlash2 draft.")
 
         config.languageOnly = true
-        XCTAssertNil(SplashDerivedState.compute(for: config).visionProjectorIssue)
+        XCTAssertNil(SplashDerivedState.compute(for: config, inspecting: TestHost.stubInspection).visionProjectorIssue)
 
         config.modelSource = .huggingFace
-        XCTAssertNotNil(config.validationErrors(derived: .compute(for: config))[.draftModel])
+        XCTAssertNotNil(config.validationErrors(derived: .compute(for: config, inspecting: TestHost.stubInspection))[.draftModel])
         config.draftModel = directory.path
-        XCTAssertNil(config.validationErrors(derived: .compute(for: config))[.draftModel])
+        XCTAssertNil(config.validationErrors(derived: .compute(for: config, inspecting: TestHost.stubInspection))[.draftModel])
     }
 
     func testOnlyAnEngineWithTheOptionStoresCachedStatesApart() {

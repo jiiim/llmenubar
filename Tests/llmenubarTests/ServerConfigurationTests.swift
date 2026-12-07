@@ -30,14 +30,14 @@ final class ServerConfigurationTests: XCTestCase {
         let defaults = try makeDefaults()
         let configuration = ServerConfiguration(defaults: defaults)
         configuration.completeInitialSetup(
-            splashPath: "/opt/homebrew/bin/splash",
+            splashPath: TestHost.splashPath,
             model: .huggingFace("unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M")
         )
 
         let reloaded = ServerConfiguration(defaults: defaults)
         XCTAssertFalse(reloaded.needsInitialSetup)
         let config = reloaded.snapshot()
-        XCTAssertEqual(config.splashPath, "/opt/homebrew/bin/splash")
+        XCTAssertEqual(config.splashPath, TestHost.splashPath)
         XCTAssertEqual(config.modelSource, .huggingFace)
         XCTAssertEqual(config.huggingFaceModel, "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M")
     }
@@ -46,20 +46,20 @@ final class ServerConfigurationTests: XCTestCase {
         let defaults = try makeDefaults()
         let configuration = ServerConfiguration(defaults: defaults)
         configuration.completeInitialSetup(
-            splashPath: "/opt/homebrew/bin/splash",
+            splashPath: TestHost.splashPath,
             model: .local("/models/m.gguf")
         )
 
         XCTAssertEqual(configuration.snapshot().modelSource, .local)
         XCTAssertEqual(configuration.snapshot().modelPath, "/models/m.gguf")
-        XCTAssertEqual(configuration.recentSelections.recentPaths(for: .splash), ["/opt/homebrew/bin/splash"])
+        XCTAssertEqual(configuration.recentSelections.recentPaths(for: .splash), [TestHost.splashPath])
         XCTAssertEqual(configuration.recentSelections.recentPaths(for: .model), ["/models/m.gguf"])
     }
 
     func testApplyingRemembersTheModelAndTheFilesOfItsFamily() throws {
         let defaults = try makeDefaults()
         let configuration = ServerConfiguration(defaults: defaults)
-        configuration.completeInitialSetup(splashPath: "/opt/homebrew/bin/splash", model: .huggingFace("a/b:Q4"))
+        configuration.completeInitialSetup(splashPath: TestHost.splashPath, model: .huggingFace("a/b:Q4"))
         XCTAssertEqual(configuration.recentSelections.recentPaths(for: .huggingFaceModel), ["a/b:Q4"])
 
         // Real files: a remembered path whose file is gone is dropped.
@@ -114,7 +114,7 @@ final class ServerConfigurationTests: XCTestCase {
         let defaults = try makeDefaults()
         let first = ServerConfiguration(defaults: defaults)
         var config = ServerConfiguration.Config()
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.modelSource = .local
         config.modelPath = "/models/A-Q4_K_M.gguf"
         config.visionProjectorPath = "/models/a-mmproj.gguf"
@@ -242,13 +242,13 @@ final class ServerConfigurationTests: XCTestCase {
     func testMissingAndUnreadableKeysFallBackToDefaults() throws {
         let defaults = try makeDefaults()
         let stored = """
-        {"splashPath":"/opt/homebrew/bin/splash","huggingFaceModel":"a/b","port":"not a number",
+        {"splashPath":"\(TestHost.splashPath)","huggingFaceModel":"a/b","port":"not a number",
          "kvFormat":"from-the-future","maxContext":"1M","newKeyFromALaterBuild":true}
         """
         defaults.set(Data(stored.utf8), forKey: "llmenubar.config")
 
         let config = ServerConfiguration(defaults: defaults).snapshot()
-        XCTAssertEqual(config.splashPath, "/opt/homebrew/bin/splash")
+        XCTAssertEqual(config.splashPath, TestHost.splashPath)
         XCTAssertEqual(config.huggingFaceModel, "a/b")
         XCTAssertEqual(config.maxContext, "1M")
         XCTAssertEqual(config.port, 8_000, "a value of the wrong type falls back")
@@ -308,7 +308,7 @@ final class ServerConfigurationTests: XCTestCase {
         config.apiKey = "llm-key"
         config.environment = "SPLASH_CRASH_TRACE=1"
         config.localModelName = "local/mine"
-        config.splashPath = "/opt/homebrew/bin/splash"
+        config.splashPath = TestHost.splashPath
         config.huggingFaceModel = "a/b"
         configuration.replace(with: config)
         configuration.save()
@@ -350,7 +350,7 @@ final class ServerConfigurationTests: XCTestCase {
     func testTheStoredKeysBelongToThisApp() throws {
         let defaults = try makeDefaults()
         ServerConfiguration(defaults: defaults).completeInitialSetup(
-            splashPath: "/opt/homebrew/bin/splash",
+            splashPath: TestHost.splashPath,
             model: .huggingFace("a/b")
         )
         let keys = defaults.dictionaryRepresentation().keys.filter { $0.contains("config") || $0.contains("llmenubar") }

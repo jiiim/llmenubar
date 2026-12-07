@@ -28,6 +28,7 @@ final class ProcessLaunchTests: XCTestCase {
         var config = ServerConfiguration.Config()
         config.splashPath = splash.path
         config.huggingFaceModel = "owner/repo:Q4"
+        config.port = TestHost.freePort()
         config.logPath = directory.appendingPathComponent("server.log").path
         return config
     }
