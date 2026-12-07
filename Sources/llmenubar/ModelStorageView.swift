@@ -4,9 +4,11 @@
 import AppKit
 import SwiftUI
 
-/// Where a Hugging Face model downloads to, the space there, and whether the
-/// chosen model fits. Shared by the setup window and the Model pane, which add
-/// the buttons that change the folder.
+/// Where a Hugging Face model downloads to and the space there. Whether a model
+/// is downloaded, or fits, is said beside the model's own field
+/// (`ModelDownloadStatusView`); `showsOutcome` adds it here for a caller with no
+/// such field. Shared by the setup window and the Model pane, which add the
+/// buttons that change the folder.
 struct ModelStorageView: View {
     /// The Hugging Face model in the field.
     let model: String
