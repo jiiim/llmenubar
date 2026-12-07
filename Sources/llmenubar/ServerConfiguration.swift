@@ -284,8 +284,12 @@ final class ServerConfiguration {
         }
     }
 
+    /// Stores what setup collected. Returns what could not be saved, such as a
+    /// token the keychain refused, for the caller to show; nil when all of it
+    /// was.
+    @discardableResult
     func completeInitialSetup(splashPath: String, model: InitialModel, modelCacheDirectory: String = "",
-                              huggingFaceToken: String = "") {
+                              huggingFaceToken: String = "") -> String? {
         var configured = values
         configured.splashPath = splashPath
         configured.modelCacheDirectory = modelCacheDirectory
@@ -299,7 +303,7 @@ final class ServerConfiguration {
             configured.modelPath = path
         }
         values = configured.normalized()
-        persistConfig()
+        let failure = persistConfig()
         let applied = values
         updateRecentSelections { recents in
             for entry in RecentSelections.entries(in: applied) {
@@ -310,6 +314,7 @@ final class ServerConfiguration {
             }
         }
         updateFamilyMemory { $0.record(applied) }
+        return failure
     }
 
     /// The first thing a new installation asks for.

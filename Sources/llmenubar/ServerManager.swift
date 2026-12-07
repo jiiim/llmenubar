@@ -362,16 +362,21 @@ final class ServerManager: ObservableObject {
         config.needsInitialSetup
     }
 
+    /// What setup could not save, for the caller to show; nil when all of it was.
+    @discardableResult
     func completeInitialSetup(
         splashPath: String,
         model: ServerConfiguration.InitialModel,
         modelCacheDirectory: String = "",
         huggingFaceToken: String = ""
-    ) {
-        config.completeInitialSetup(splashPath: splashPath, model: model, modelCacheDirectory: modelCacheDirectory,
-                                    huggingFaceToken: huggingFaceToken)
+    ) -> String? {
+        let failure = config.completeInitialSetup(
+            splashPath: splashPath, model: model, modelCacheDirectory: modelCacheDirectory,
+            huggingFaceToken: huggingFaceToken
+        )
         recentSelections = config.recentSelections
         refreshActiveModelInfo()
+        return failure
     }
 
     /// Clear the current server log and its rotated backup. ProcessManager

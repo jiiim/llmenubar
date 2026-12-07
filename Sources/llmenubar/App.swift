@@ -110,10 +110,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let controller = InitialSetupWindowController {
             [weak self] splashPath, model, modelCacheDirectory, huggingFaceToken in
             guard let self else { return }
-            self.server.completeInitialSetup(
+            let failure = self.server.completeInitialSetup(
                 splashPath: splashPath, model: model, modelCacheDirectory: modelCacheDirectory,
                 huggingFaceToken: huggingFaceToken
             )
+            if let failure { self.presentSetupWarning(failure) }
             self.initialSetupCompleted = true
             self.initialSetupWindowController?.close()
         }
@@ -121,6 +122,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         initialSetupWindowController = controller
         controller.showWindow(nil)
         AppActivation.windowOpened()
+    }
+
+    /// Say what setup could not save, such as a token the keychain refused.
+    /// Settings opens after it, where the value can be entered again.
+    @MainActor
+    private func presentSetupWarning(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Setup could not save everything"
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Continue")
+        NSApp.activate()
+        alert.runModal()
     }
 
     private func requestNotificationAuthorization() {

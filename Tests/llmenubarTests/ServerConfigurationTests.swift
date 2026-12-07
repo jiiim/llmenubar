@@ -347,6 +347,25 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertTrue(reloaded.showsPerformanceInMenuBar)
     }
 
+    func testSetupReportsATokenTheKeychainRefused() throws {
+        let secrets = MemorySecretStore()
+        let configuration = ServerConfiguration(defaults: try makeDefaults(), secrets: secrets)
+        secrets.failure = SecretStoreError(status: -25_293)
+
+        let failure = configuration.completeInitialSetup(
+            splashPath: TestHost.splashPath, model: .huggingFace("a/b:Q4"), huggingFaceToken: "hf_setup"
+        )
+        XCTAssertTrue(try XCTUnwrap(failure).contains("The Hugging Face token was not saved:"), "\(String(describing: failure))")
+        XCTAssertEqual(configuration.snapshot().huggingFaceModel, "a/b:Q4", "the rest of setup still applies")
+    }
+
+    func testSetupReportsNothingWhenEverythingWasSaved() throws {
+        let configuration = ServerConfiguration(defaults: try makeDefaults(), secrets: MemorySecretStore())
+        XCTAssertNil(configuration.completeInitialSetup(
+            splashPath: TestHost.splashPath, model: .huggingFace("a/b:Q4"), huggingFaceToken: "hf_setup"
+        ))
+    }
+
     func testTheStoredKeysBelongToThisApp() throws {
         let defaults = try makeDefaults()
         ServerConfiguration(defaults: defaults).completeInitialSetup(
