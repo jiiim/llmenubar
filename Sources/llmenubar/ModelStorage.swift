@@ -284,13 +284,41 @@ enum HubModelFiles {
 
     static func fetchListing(repository: String, revision: String, token: String = "") async -> (files: [HubFile], commit: String)? {
         guard let request = listingRequest(repository: repository, revision: revision, token: token) else { return nil }
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = await boundedData(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let files = decode(data),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let commit = object["sha"] as? String,
               !commit.isEmpty, commit.allSatisfy({ $0.isHexDigit }) else { return nil }
         return (files, commit)
+    }
+
+    /// The most a listing may be: a repository's listing is a few kilobytes
+    /// to a few hundred, so a response over this is not one, and is no verdict.
+    static let maximumListingBytes = 4 * 1_024 * 1_024
+
+    /// Whether a response of this length is a listing worth reading. A length
+    /// the server did not give (-1) is allowed here and counted as it arrives.
+    static func isWithinListingCap(declaredLength: Int64) -> Bool {
+        declaredLength <= Int64(maximumListingBytes)
+    }
+
+    /// The response body, read until it ends or passes the cap. Nil past the
+    /// cap, and when the request fails, so the caller gives no verdict, as for
+    /// a missing size.
+    static func boundedData(for request: URLRequest, using session: URLSession = session) async -> (Data, URLResponse)? {
+        guard let (bytes, response) = try? await session.bytes(for: request),
+              isWithinListingCap(declaredLength: response.expectedContentLength) else { return nil }
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > maximumListingBytes { return nil }
+            }
+        } catch {
+            return nil
+        }
+        return (data, response)
     }
 
     static func decode(_ data: Data) -> [HubFile]? {
@@ -310,10 +338,13 @@ enum HubModelFiles {
         }
     }
 
-    private static let session: URLSession = {
+    static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
+        // The request's own timeout is for silence between bytes. This one is
+        // for the whole listing, so a server that trickles one cannot hold it.
+        configuration.timeoutIntervalForResource = 20
         return URLSession(configuration: configuration, delegate: TokenRedirectGuard(), delegateQueue: nil)
     }()
 }
