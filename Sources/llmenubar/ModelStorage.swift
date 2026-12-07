@@ -430,6 +430,9 @@ struct ModelStorageCheck: Hashable {
     var authenticated = false
     /// When on, status is read from the cache alone without contacting the Hub.
     var offline = false
+    /// Whether the selected Splash release matches the offline rules and layout
+    /// checked locally; when false while offline, status stays silent.
+    var offlineChecksMatch = false
     /// The Splash installation selection checked beside the Hub cache when offline.
     var installedSelection: SplashInstallation.Selection? = nil
 }

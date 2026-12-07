@@ -372,6 +372,39 @@ final class ModelCacheTests: XCTestCase {
         )
     }
 
+    func testASelectionIsMadeWithoutTouchingTheDisk() throws {
+        var config = ServerConfiguration.Config()
+        config.splashPath = "/no/such/place/splash"
+        config.huggingFaceModel = "o/m-GGUF:Q4"
+        config.environment = "SPLASH_DATA_DIR=/tmp/chosen-data"
+        let selection = try XCTUnwrap(SplashInstallation.selection(for: config, process: [:]))
+        XCTAssertEqual(selection.splashPath, "/no/such/place/splash")
+        XCTAssertEqual(selection.dataDirectory, "/tmp/chosen-data")
+        XCTAssertEqual(selection.linkPath(), "/tmp/chosen-data/models/o/m-GGUF:Q4", "resolved when the link is asked for")
+
+        config.modelSource = .local
+        XCTAssertNil(SplashInstallation.selection(for: config, process: [:]))
+    }
+
+    func testTheDataFolderSettingIsReadAsText() {
+        let read = SplashInstallation.configuredDataDirectory(environmentText:process:)
+        XCTAssertEqual(read("", [:]), "")
+        XCTAssertEqual(read("", ["SPLASH_DATA_DIR": " /from/process "]), "/from/process")
+        XCTAssertEqual(read("SPLASH_DATA_DIR=/from/settings", ["SPLASH_DATA_DIR": "/from/process"]), "/from/settings",
+                       "the settings beat the process")
+    }
+
+    func testOnlyAnOfflineHubModelAsksAfterSplashsDataFolder() {
+        var config = ServerConfiguration.Config()
+        config.environment = "SPLASH_DATA_DIR=/tmp/chosen-data"
+        config.huggingFaceModel = "o/m-GGUF:Q4"
+        XCTAssertEqual(SettingsDerivedInputs(config).offlineSplashDataDirectory, "")
+        config.offline = true
+        XCTAssertEqual(SettingsDerivedInputs(config).offlineSplashDataDirectory, "/tmp/chosen-data")
+        config.modelSource = .local
+        XCTAssertEqual(SettingsDerivedInputs(config).offlineSplashDataDirectory, "")
+    }
+
     func testOfflineCacheFallbackMatchesSplashForDefaultBranchVariantsOnly() throws {
         let cache = try makeDirectory()
         let commitA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

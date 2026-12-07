@@ -174,16 +174,19 @@ struct ModelDownloadStatusView: View {
     var revision: String = ""
     var token: String = ""
     var offline = false
+    var offlineChecksMatch = false
     var installedSelection: SplashInstallation.Selection? = nil
 
     @State private var result: ModelStorageResult?
 
     private var check: ModelStorageCheck {
-        ModelStorageCheck(
+        let checkOffline = offline && offlineChecksMatch
+        return ModelStorageCheck(
             model: model, languageOnly: languageOnly,
             location: ModelCache.effectiveLocation(setting: setting, environmentText: environmentText),
             revision: revision, authenticated: !token.isEmpty, offline: offline,
-            installedSelection: offline ? installedSelection : nil
+            offlineChecksMatch: checkOffline,
+            installedSelection: checkOffline ? installedSelection : nil
         )
     }
 
@@ -201,11 +204,12 @@ struct ModelDownloadStatusView: View {
             // Keeps the view in the layout, and its task running, while there
             // is nothing to say.
             Color.clear.frame(height: 0)
-            if isNamed, let report = result?.report(for: check) {
+            if isNamed, !offline || offlineChecksMatch, let report = result?.report(for: check) {
                 ModelStorageOutcomeLine(report: report, subject: subject)
             }
         }
         .task(id: check) {
+            guard !offline || offlineChecksMatch else { return }
             // Typing a name passes through many values.
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled, isNamed else { return }
@@ -215,9 +219,15 @@ struct ModelDownloadStatusView: View {
                 let model = model
                 let revision = revision
                 let languageOnly = languageOnly
+                let offlineChecksMatch = check.offlineChecksMatch
                 let installedSelection = check.installedSelection
                 let location = check.location
                 report = await Task.detached(priority: .utility) {
+                    // For a build whose offline rules were not read, Splash
+                    // decides: no verdict.
+                    guard offlineChecksMatch else {
+                        return ModelStorageReport(location: location, freeBytes: nil, outcome: .unknown)
+                    }
                     let free = ModelCache.freeBytes(at: location.path)
                     let present: Bool
                     switch subject {

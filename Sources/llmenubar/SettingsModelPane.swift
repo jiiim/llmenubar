@@ -41,6 +41,7 @@ extension SettingsView {
                                 revision: draft.revision,
                                 token: draft.huggingFaceToken,
                                 offline: draft.offline,
+                                offlineChecksMatch: derived.build.offlineChecksMatch,
                                 installedSelection: SplashInstallation.selection(for: draft)
                             ))
                         },
@@ -84,6 +85,7 @@ extension SettingsView {
                                 revision: draft.draftRevision,
                                 token: draft.huggingFaceToken,
                                 offline: draft.offline,
+                                offlineChecksMatch: derived.build.offlineChecksMatch,
                                 installedSelection: SplashInstallation.selection(for: draft)
                             ))
                         },
@@ -180,7 +182,8 @@ extension SettingsView {
                                 setting: draft.modelSource == .huggingFace ? draft.modelCacheDirectory : "",
                                 environmentText: draft.environment,
                                 token: draft.modelSource == .huggingFace ? draft.huggingFaceToken : "",
-                                offline: draft.offline
+                                offline: draft.offline,
+                                offlineChecksMatch: derived.build.offlineChecksMatch
                             ))
                         },
                         trailing: {

@@ -12,16 +12,29 @@ import Foundation
 /// `~/Library/Application Support/Splash/models`). Offline starts reuse an
 /// intact assembly directly, even if `HF_HUB_CACHE` later points elsewhere.
 enum SplashInstallation {
+    /// Identifies a Hub model selection without touching the disk. Resolving
+    /// `splashPath`, any local draft path, or the assembly itself happens only
+    /// when `linkPath(home:)` or `hasVerifiedAssembly(home:)` is called off the
+    /// main thread.
     struct Selection: Hashable, Sendable {
-        let modelsDirectory: String
+        let splashPath: String
+        let dataDirectory: String
         let model: String
         let revision: String
         let languageOnly: Bool
         let draftModel: String
         let draftRevision: String
 
-        var linkPath: String? {
-            SplashInstallation.selectionLink(
+        /// The selection link path for this configuration. Touches the disk to
+        /// inspect `splashPath` (and any local draft path); call off the main
+        /// thread.
+        func linkPath(home: String = NSHomeDirectory()) -> String? {
+            guard let modelsDirectory = SplashInstallation.modelsDirectory(
+                splashPath: splashPath,
+                dataDirectory: dataDirectory,
+                home: home
+            ) else { return nil }
+            return SplashInstallation.selectionLink(
                 modelsDirectory: modelsDirectory,
                 model: model,
                 revision: revision,
@@ -31,26 +44,50 @@ enum SplashInstallation {
             )
         }
 
-        func hasVerifiedAssembly() -> Bool {
-            guard let linkPath else { return false }
+        /// Whether this selection has a verified Splash assembly on disk.
+        /// Touches the disk; call off the main thread.
+        func hasVerifiedAssembly(home: String = NSHomeDirectory()) -> Bool {
+            guard let linkPath = linkPath(home: home) else { return false }
             return SplashInstallation.hasVerifiedAssembly(at: linkPath)
         }
     }
 
+    /// The `SPLASH_DATA_DIR` setting from `environmentText` or `process`.
+    /// Pure string parsing; never touches the disk.
+    static func configuredDataDirectory(
+        environmentText: String,
+        process: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        var value = process["SPLASH_DATA_DIR"]
+        for assignment in EnvironmentText.parse(environmentText) where assignment.name == "SPLASH_DATA_DIR" {
+            value = assignment.value
+        }
+        return value?.trimmingCharacters(in: .whitespaces) ?? ""
+    }
+
     /// Where Splash keeps its prepared model assemblies (`install/paths.py`).
     /// Nil when `SPLASH_DATA_DIR` is set to a relative path (which Splash refuses).
+    /// Touches the disk to inspect `splashPath`; call off the main thread.
     static func modelsDirectory(
         splashPath: String,
         environmentText: String,
         process: [String: String] = ProcessInfo.processInfo.environment,
         home: String = NSHomeDirectory()
     ) -> String? {
-        var variables = process
-        for assignment in EnvironmentText.parse(environmentText) {
-            variables[assignment.name] = assignment.value
-        }
-        if let raw = variables["SPLASH_DATA_DIR"]?.trimmingCharacters(in: .whitespaces), !raw.isEmpty {
-            let expanded = ModelCache.absolute(raw, home: home)
+        modelsDirectory(
+            splashPath: splashPath,
+            dataDirectory: configuredDataDirectory(environmentText: environmentText, process: process),
+            home: home
+        )
+    }
+
+    private static func modelsDirectory(
+        splashPath: String,
+        dataDirectory: String,
+        home: String
+    ) -> String? {
+        if !dataDirectory.isEmpty {
+            let expanded = ModelCache.absolute(dataDirectory, home: home)
             guard expanded.hasPrefix("/") else { return nil }
             return expanded + "/models"
         }
@@ -70,23 +107,16 @@ enum SplashInstallation {
         return home + "/Library/Application Support/Splash/models"
     }
 
-    /// The Hub model selection `config` runs with, or nil for a local model or
-    /// an invalid `SPLASH_DATA_DIR`.
+    /// The Hub model selection `config` runs with, or nil for a local model.
+    /// Does not touch the disk; safe to call on the main thread.
     static func selection(
         for config: ServerConfiguration.Config,
-        process: [String: String] = ProcessInfo.processInfo.environment,
-        home: String = NSHomeDirectory()
+        process: [String: String] = ProcessInfo.processInfo.environment
     ) -> Selection? {
-        guard config.modelSource == .huggingFace,
-              let modelsDirectory = modelsDirectory(
-                splashPath: config.splashPath,
-                environmentText: config.environment,
-                process: process,
-                home: home
-              )
-        else { return nil }
+        guard config.modelSource == .huggingFace else { return nil }
         return Selection(
-            modelsDirectory: modelsDirectory,
+            splashPath: config.splashPath,
+            dataDirectory: configuredDataDirectory(environmentText: config.environment, process: process),
             model: config.huggingFaceModel,
             revision: config.revision,
             languageOnly: config.languageOnly,
