@@ -212,11 +212,11 @@ final class SplashCommandTests: XCTestCase {
         XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--strict-thinking"))
 
         config.strictThinking = true
-        config.loopAdapterPath = "owner/repo:mlx//default_t2/"
+        config.loopAdapterPath = "owner/repo:mlx/default_t2/"
         let args = SplashCommand.arguments(configuration: config)
         XCTAssertTrue(args.contains("--strict-thinking"))
         let at = args.firstIndex(of: "--loop-adapter")
-        XCTAssertEqual(at.map { args[$0 + 1] }, "owner/repo:mlx//default_t2/", "a repository is passed as written")
+        XCTAssertEqual(at.map { args[$0 + 1] }, "owner/repo:mlx/default_t2/", "a repository is passed as written")
     }
 
     func testASocketHostIsGivenToSplashWithItsPathExpanded() {

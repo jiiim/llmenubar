@@ -15,6 +15,9 @@ final class ConfigurationValidationTests: XCTestCase {
         return config
     }
 
+    /// A build whose offline rules this app's checks were read from.
+    private let readBuild = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: ["--model", "--strict-thinking"])
+
     private let splash = SplashBuild(
         identity: .splash(version: "1.5.0"),
         serveFlags: ["--model", "--port", "--host", "--mmproj", "--draft-model"]
@@ -608,6 +611,7 @@ final class ConfigurationValidationTests: XCTestCase {
 
     func testALoopAdapterMustBeAFolderAndNeedsASplashThatTakesIt() throws {
         var config = valid()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
         config.loopAdapterPath = "relative/default_t3"
         XCTAssertNotNil(config.validationErrors()[.loopAdapterPath], "a relative path is not what the Choose button stores")
         XCTAssertEqual(SettingsPane.containing(.loopAdapterPath), .model)
@@ -645,16 +649,51 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(config.validationErrors(derived: derived)[.loopAdapterPath])
     }
 
+    func testALoopAdapterNeedsAQwen4Model() {
+        var config = valid()
+        config.loopAdapterPath = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3"
+        for model in ["unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL",
+                      "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M", "incoai/Ornith-1.5-122B-GGUF:UD-Q4_K_M",
+                      "RecursiveSI/Flint-GGUF:Q8_0", "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M", ""] {
+            config.huggingFaceModel = model
+            XCTAssertTrue(config.validationErrors()[.loopAdapterPath]?.contains("Qwen4-35B-A3B") == true, model)
+        }
+        for model in ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF:Q8_0",
+                      "team/custom-finetune-GGUF:Q4_K_M"] {
+            config.huggingFaceModel = model
+            XCTAssertNil(config.validationErrors()[.loopAdapterPath], model)
+        }
+        // A renamed local GGUF whose family cannot be told from its name defers to Splash.
+        var local = valid()
+        local.modelSource = .local
+        local.modelPath = "/models/model.gguf"
+        local.loopAdapterPath = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3"
+        XCTAssertNil(local.validationErrors()[.loopAdapterPath])
+        // A local model known to be another family is still refused.
+        var nonQwen4Derived = SplashDerivedState()
+        nonQwen4Derived.localModelIdentity = "qwen4_exp"
+        XCTAssertTrue(local.validationErrors(derived: nonQwen4Derived)[.loopAdapterPath]?.contains("Qwen4-35B-A3B") == true)
+
+        config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        config.loopAdapterPath = ""
+        XCTAssertNil(config.validationErrors()[.loopAdapterPath], "no adapter, nothing to refuse")
+    }
+
     func testALoopAdapterOfARepositoryNeedsSplash178() {
-        for text in ["sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2", "owner/repo:folder", "owner/repo:/mlx/"] {
+        for text in ["sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2", "owner/repo:folder", "owner/repo:/mlx/",
+                     " owner/repo:mlx/default_t2 "] {
             XCTAssertTrue(SplashOptionValues.isHubLoopAdapter(text), text)
         }
         for text in ["", "owner/repo", "owner/repo:", "owner/repo:/", "owner/repo:../x", "owner/repo:mlx/..",
+                     "owner/repo:mlx//default_t2/", "owner/repo:./mlx/default_t2", "owner/repo:mlx/.",
+                     "owner/repo:mlx/a*b", "owner/repo:mlx/a?b", "owner/repo:mlx/[a]",
+                     "owner/repo:mlx\\default_t2", "owner/repo:mlx/\u{0007}a",
                      "repo:folder", "a/b/c:folder", "/tmp/a:b"] {
             XCTAssertFalse(SplashOptionValues.isHubLoopAdapter(text), text)
         }
 
         var config = valid()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
         config.loopAdapterPath = "owner/repo"
         XCTAssertNotNil(config.validationErrors()[.loopAdapterPath], "a repository without its folder")
 
@@ -669,6 +708,241 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertTrue(config.validationErrors(derived: derived)[.loopAdapterPath]?.contains("folder only") == true)
         derived.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: flags.union(["--loop-adapter", "--strict-thinking"]))
         XCTAssertNil(config.validationErrors(derived: derived)[.loopAdapterPath])
+    }
+
+    func testWhatIsNotDownloadedRefusesApplyWhileWorkingOffline() {
+        var config = valid()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.draftModel = "RadixArk/Qwen4-35B-A3B-Dflash2"
+        config.loopAdapterPath = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3"
+        var derived = SplashDerivedState()
+        for field in [.huggingFaceModel, .draftModel, .loopAdapterPath] as [ServerConfiguration.Config.Field] {
+            derived.offlineIssues[field] = SplashDerivedState.offlineMessage(for: field)
+        }
+
+        XCTAssertTrue(config.validationErrors(derived: derived).isEmpty, "online, the engine downloads them")
+        config.offline = true
+        let errors = config.validationErrors(derived: derived)
+        XCTAssertEqual(errors[.huggingFaceModel], "Work offline is on, and this model is not downloaded. Turn Work offline off for one start.")
+        XCTAssertTrue(errors[.draftModel]?.contains("this draft") == true)
+        XCTAssertTrue(errors[.loopAdapterPath]?.contains("choose the adapter's folder") == true)
+        XCTAssertEqual(
+            derived.offlineSummary,
+            "Work offline is on, and the model, draft and loop adapter are not downloaded. Turn Work offline off for one start."
+        )
+
+        // Stale offline issues for fields the draft no longer uses do not linger.
+        var cleared = config
+        cleared.draftModel = ""
+        cleared.loopAdapterPath = ""
+        XCTAssertEqual(Set(cleared.validationErrors(derived: derived).keys), [.huggingFaceModel])
+        XCTAssertEqual(
+            derived.offlineSummary(for: cleared),
+            "Work offline is on, and the model is not downloaded. Turn Work offline off for one start."
+        )
+        cleared.modelSource = .local
+        cleared.modelPath = "/models/Qwen4-35B-A3B.gguf"
+        XCTAssertTrue(cleared.validationErrors(derived: derived).isEmpty)
+        XCTAssertNil(derived.offlineSummary(for: cleared))
+
+        derived.offlineIssues = [.huggingFaceModel: "x"]
+        XCTAssertEqual(
+            derived.offlineSummary,
+            "Work offline is on, and the model is not downloaded. Turn Work offline off for one start."
+        )
+        XCTAssertNil(SplashDerivedState().offlineSummary)
+        XCTAssertTrue(config.validationErrors(derived: SplashDerivedState()).isEmpty, "all downloaded")
+    }
+
+    func testTheOfflineIssuesAreReadFromTheCache() throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("hub-\(UUID().uuidString)")
+        let splashData = FileManager.default.temporaryDirectory.appendingPathComponent("splash-data-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: cache)
+            try? FileManager.default.removeItem(at: splashData)
+        }
+        func place(_ repository: String, commit: String, files: [String], ref: String? = nil) throws {
+            let root = cache.appendingPathComponent("models--\(repository.replacingOccurrences(of: "/", with: "--"))")
+            for name in files {
+                let file = root.appendingPathComponent("snapshots/\(commit)/\(name)")
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: file)
+            }
+            if let ref {
+                let refFile = root.appendingPathComponent("refs/\(ref)")
+                try FileManager.default.createDirectory(at: refFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(commit.utf8).write(to: refFile)
+            }
+        }
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        var config = valid()
+        config.huggingFaceModel = "o/m-GGUF:Q4"
+        config.draftModel = "o/draft"
+        config.loopAdapterPath = "o/r:mlx/default_t3"
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        config.offline = true
+        XCTAssertEqual(Set(SplashDerivedState.offlineIssues(for: config, build: readBuild).keys),
+                       [.huggingFaceModel, .draftModel, .loopAdapterPath], "nothing cached")
+
+        // Two of three parts is not the model, and default branch needs refs/main.
+        try place("o/m-GGUF", commit: commit, files: ["Q4/m-Q4-00001-of-00003.gguf", "Q4/m-Q4-00002-of-00003.gguf"], ref: "main")
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel])
+        try place("o/m-GGUF", commit: commit, files: ["Q4/m-Q4-00003-of-00003.gguf"])
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel])
+
+        try place("o/draft", commit: commit, files: ["config.json"], ref: "main")
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel], "no weights")
+        try place("o/draft", commit: commit, files: ["model.safetensors"])
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel])
+
+        let adapter = ["mlx/default_t3/loop_adapter_mlx.json", "mlx/default_t3/loop_adapter_mlx.safetensors"]
+        try place("o/r", commit: commit, files: adapter)
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.loopAdapterPath], "no commit recorded for the default branch")
+        try place("o/r", commit: commit, files: adapter, ref: "main")
+        XCTAssertTrue(SplashDerivedState.offlineIssues(for: config, build: readBuild).isEmpty)
+
+        config.draftModel = ""
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel], "the engine's own draft is not known here")
+        config.draftModel = "o/draft"
+
+        config.offline = false
+        try FileManager.default.removeItem(at: cache.appendingPathComponent("models--o--draft"))
+        XCTAssertTrue(SplashDerivedState.offlineIssues(for: config, build: readBuild).isEmpty, "online")
+        config.offline = true
+        config.modelSource = .local
+        config.modelPath = "/tmp/m.gguf"
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "a file on this Mac")
+    }
+
+    func testOfflineChecksHonorLocalCacheScopePinnedCommitsMLXWeightsAndShardedDrafts() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("hub-edge-\(UUID().uuidString)")
+        let hubCache = root.appendingPathComponent("hub-cache")
+        let envCache = root.appendingPathComponent("env-cache")
+        let splashData = root.appendingPathComponent("splash-data")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func write(_ cache: URL, repo: String, commit: String, file: String, data: Data = Data(), ref: String? = nil) throws {
+            let repoDir = cache.appendingPathComponent("models--\(repo.replacingOccurrences(of: "/", with: "--"))")
+            let target = repoDir.appendingPathComponent("snapshots/\(commit)/\(file)")
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: target)
+            if let ref {
+                let refFile = repoDir.appendingPathComponent("refs/\(ref)")
+                try FileManager.default.createDirectory(at: refFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(commit.utf8).write(to: refFile)
+            }
+        }
+
+        let commitA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let commitB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+        // 1. MLX model needs config, tokenizer, and every required shard; named revisions require refs/<rev>.
+        let mlxIndex = Data(#"{"weight_map":{"model.embed.weight":"model-00001-of-00002.safetensors","vision_tower.patch":"model-00002-of-00002.safetensors"}}"#.utf8)
+        try write(hubCache, repo: "o/mlx", commit: commitA, file: "config.json", ref: "main")
+        var config = valid()
+        config.huggingFaceModel = "o/mlx"
+        config.modelCacheDirectory = hubCache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        config.offline = true
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "config.json alone is incomplete")
+
+        // A lone shard without index or tokenizer is still incomplete.
+        try write(hubCache, repo: "o/mlx", commit: commitA, file: "model-00001-of-00002.safetensors")
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "partial MLX download without index/tokenizer")
+
+        try write(hubCache, repo: "o/mlx", commit: commitA, file: "model.safetensors.index.json", data: mlxIndex)
+        try write(hubCache, repo: "o/mlx", commit: commitA, file: "tokenizer-compat/tokenizer.json")
+        try write(hubCache, repo: "o/mlx", commit: commitA, file: "tokenizer-compat/tokenizer_config.json")
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "missing vision shard when not text-only")
+
+        config.languageOnly = true
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "text-only skips vision-only shard")
+        config.languageOnly = false
+
+        try write(hubCache, repo: "o/mlx", commit: commitA, file: "model-00002-of-00002.safetensors")
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel])
+
+        // Named revision cannot be satisfied by an unrelated snapshot or refs/main.
+        config.revision = "v2"
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "uncached named revision v2")
+        try write(hubCache, repo: "o/mlx", commit: commitA, file: "config.json", ref: "v2")
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "refs/v2 resolves to cached snapshot")
+
+        config.revision = commitB
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel], "pinned commit B is not cached")
+        config.revision = commitA
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.huggingFaceModel])
+
+        // 2. Single root GGUF without :VARIANT is accepted offline.
+        try write(hubCache, repo: "o/single-gguf", commit: commitA, file: "model-Q4.gguf")
+        var singleGGUF = valid()
+        singleGGUF.huggingFaceModel = "o/single-gguf"
+        singleGGUF.revision = commitA
+        singleGGUF.modelCacheDirectory = hubCache.path
+        singleGGUF.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        singleGGUF.offline = true
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: singleGGUF, build: readBuild)[.huggingFaceModel])
+
+        // 3. Sharded draft requires every shard in model.safetensors.index.json and honors refs/pinned draftRevision.
+        let index = Data(#"{"weight_map":{"a":"model-00001-of-00002.safetensors","b":"model-00002-of-00002.safetensors"}}"#.utf8)
+        try write(hubCache, repo: "o/sharded-draft", commit: commitA, file: "config.json", ref: "main")
+        try write(hubCache, repo: "o/sharded-draft", commit: commitA, file: "model.safetensors.index.json", data: index)
+        try write(hubCache, repo: "o/sharded-draft", commit: commitA, file: "model-00001-of-00002.safetensors")
+        config.draftModel = "o/sharded-draft"
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel], "missing shard 2")
+        try write(hubCache, repo: "o/sharded-draft", commit: commitA, file: "model-00002-of-00002.safetensors")
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel])
+        config.draftRevision = "v2"
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel], "uncached named draft revision v2")
+        config.draftRevision = commitB
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel], "pinned draft commit B is not cached")
+        config.draftRevision = commitA
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: readBuild)[.draftModel])
+
+        // 4. Local model ignores modelCacheDirectory and resolves a Hub loop adapter from environment/default cache.
+        try write(hubCache, repo: "o/adapter", commit: commitA, file: "mlx/default_t3/loop_adapter_mlx.json", ref: "main")
+        try write(hubCache, repo: "o/adapter", commit: commitA, file: "mlx/default_t3/loop_adapter_mlx.safetensors", ref: "main")
+        var local = valid()
+        local.modelSource = .local
+        local.modelPath = "/models/Qwen4-35B-A3B.gguf"
+        local.modelCacheDirectory = hubCache.path
+        local.environment = "HF_HUB_CACHE=\(envCache.path)"
+        local.loopAdapterPath = "o/adapter:mlx/default_t3"
+        local.offline = true
+        XCTAssertNotNil(
+            SplashDerivedState.offlineIssues(for: local, build: readBuild)[.loopAdapterPath],
+            "local models do not pass modelCacheDirectory to Splash, so env cache governs"
+        )
+        try write(envCache, repo: "o/adapter", commit: commitA, file: "mlx/default_t3/loop_adapter_mlx.json", ref: "main")
+        try write(envCache, repo: "o/adapter", commit: commitA, file: "mlx/default_t3/loop_adapter_mlx.safetensors", ref: "main")
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: local, build: readBuild)[.loopAdapterPath])
+    }
+
+    func testOfflineRefusalsStaySilentForASplashWhoseRulesWereNotRead() {
+        var config = valid()
+        config.huggingFaceModel = "o/m-GGUF:Q4"
+        config.draftModel = "o/draft"
+        config.loopAdapterPath = "o/r:mlx/default_t3"
+        config.modelCacheDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("empty-\(UUID())").path
+        config.offline = true
+        XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: readBuild).count, 3, "nothing cached")
+
+        let flags: Set<String> = ["--model", "--strict-thinking"]
+        for build in [
+            SplashBuild(identity: .splash(version: "1.7.9"), serveFlags: flags),
+            SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags),
+            SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: flags),
+            SplashBuild(identity: .splash(version: "1.7.8-42-g705ad7ac"), serveFlags: flags),
+            SplashBuild(identity: .splash(version: "source checkout"), serveFlags: flags),
+            SplashBuild(identity: .notSplash, serveFlags: []),
+            .unknown,
+        ] {
+            XCTAssertTrue(
+                SplashDerivedState.offlineIssues(for: config, build: build).isEmpty,
+                "\(build.displayVersion ?? "unknown"): Splash decides"
+            )
+        }
     }
 
     func testStrictThinkingNeedsASplashThatTakesIt() {

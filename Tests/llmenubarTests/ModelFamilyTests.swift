@@ -274,6 +274,15 @@ final class ModelFamilyTests: XCTestCase {
         local.modelSource = .local
         local.modelPath = "/models/Qwen4-35B-A3B-UD-IQ2_M.gguf"
         XCTAssertTrue(ModelFamily.isQwen4(local))
+
+        // Loop adapter eligibility refuses known non-Qwen4 families and defers unknown names to Splash.
+        XCTAssertTrue(ModelFamily.allowsLoopAdapter(config("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M")))
+        XCTAssertTrue(ModelFamily.allowsLoopAdapter(config("team/custom-assistant-GGUF:Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("qwen4-lab/Qwen3.8-27B-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("RecursiveSI/flint-GGUF:Q8_0")))
+        XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("incoai/Ornith-1.5-122B-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("")))
     }
 
     func testWhatALocalModelIsComesFromWhereItLivesAndWhatItHolds() throws {
@@ -355,15 +364,22 @@ final class ModelFamilyTests: XCTestCase {
         let derived = SplashDerivedState.compute(for: config)
         XCTAssertEqual(derived.localModelIdentity, "qwen4-35b-a3b")
         config.maxContext = "1024K"
+        config.loopAdapterPath = "owner/repo:mlx/default_t3"
         var current = SplashDerivedState()
-        current.build = SplashBuild(identity: .splash(version: "1.7.6"), serveFlags: [])
+        current.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: ["--loop-adapter", "--strict-thinking"])
         current.localModelIdentity = derived.localModelIdentity
         XCTAssertNil(config.validationErrors(derived: current)[.maxContext])
+        XCTAssertNil(config.validationErrors(derived: current)[.loopAdapterPath])
         XCTAssertNotNil(config.validationErrors(derived: SplashDerivedState())[.maxContext], "the name alone is not enough")
+        XCTAssertNil(config.validationErrors(derived: SplashDerivedState())[.loopAdapterPath], "an unknown folder name defers adapter eligibility to Splash")
+        var knownNonQwen4 = current
+        knownNonQwen4.localModelIdentity = "qwen3.8-27b"
+        XCTAssertNotNil(config.validationErrors(derived: knownNonQwen4)[.loopAdapterPath], "a known non-Qwen4 model is refused")
         XCTAssertTrue(NativeContextWindow.note(for: config, derived: current).contains("1,048,576"))
-        // The launch leaves a local model's own limit to Splash.
+        // The launch leaves a local model's identity to Splash.
         var launch = SplashDerivedState()
-        launch.leavesModelContextLimitToSplash = true
+        launch.leavesModelIdentityToSplash = true
         XCTAssertNil(config.validationErrors(derived: launch)[.maxContext])
+        XCTAssertNil(config.validationErrors(derived: launch)[.loopAdapterPath])
     }
 }

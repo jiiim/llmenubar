@@ -108,9 +108,17 @@ extension SettingsView {
 
     /// A switch with what it does written beneath it.
     @ViewBuilder
-    func toggleRow(_ title: String, isOn: Binding<Bool>, note: String) -> some View {
+    /// `problem` is what is wrong with the switch's setting, said here, beside
+    /// it, as well as where the refused field is.
+    func toggleRow(_ title: String, isOn: Binding<Bool>, problem: String? = nil, note: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(title, isOn: isOn)
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(note).font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -190,19 +198,42 @@ extension SettingsView {
         prompt: String,
         note: String?,
         monospaced: Bool = false,
+        fullWidth: Bool = false,
+        status: (() -> AnyView)? = nil,
         trailing: (() -> AnyView)? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            LabeledContent(title) {
-                HStack(spacing: 8) {
-                    TextField("", text: text, prompt: Text(prompt))
-                        .textFieldStyle(.roundedBorder)
-                        .font(monospaced ? .system(.body, design: .monospaced) : .body)
-                        .frame(minWidth: 180, maxWidth: monospaced ? 340 : 260)
-                        .accessibilityLabel(title)
+            if fullWidth {
+                // A model or adapter ID has to be read whole: its quantization
+                // or its number of passes is at the end. The field takes the
+                // row's width, on a line below the label and its buttons.
+                LabeledContent(title) {
                     if let trailing { trailing() }
                 }
+                // Without `labelsHidden`, the Form gives the empty label a
+                // column of its own: the field is pushed right and its text
+                // is right-aligned.
+                TextField("", text: text, prompt: Text(prompt))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
+                    .font(monospaced ? .system(.body, design: .monospaced) : .body)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel(title)
+            } else {
+                LabeledContent(title) {
+                    HStack(spacing: 8) {
+                        TextField("", text: text, prompt: Text(prompt))
+                            .textFieldStyle(.roundedBorder)
+                            .font(monospaced ? .system(.body, design: .monospaced) : .body)
+                            .frame(minWidth: 180, maxWidth: monospaced ? 340 : 260)
+                            .accessibilityLabel(title)
+                        if let trailing { trailing() }
+                    }
+                }
             }
+            // What is true of the value, beside the field it is about.
+            if let status { status() }
             if let note {
                 Text(note).font(.footnote).foregroundStyle(.secondary)
             }

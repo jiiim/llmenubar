@@ -41,8 +41,7 @@ final class StartupProgressMonitor {
         // tenth and at least every 30 seconds; they are the figure. An older
         // Splash logs none, and the cache folder's bytes stand in.
         if var download = phase.download, download.receivedBytes == nil, let repository = download.repository {
-            let location = ModelCache.effectiveLocation(setting: configuration.modelCacheDirectory,
-                                                        environmentText: configuration.environment)
+            let location = configuration.effectiveModelCacheLocation
             let bytes = ModelCache.receivedBytes(repository: repository, in: location.path, since: began)
             download.receivedBytes = bytes > 0 ? bytes : nil
             phase = .downloading(download)

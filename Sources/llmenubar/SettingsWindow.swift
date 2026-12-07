@@ -486,9 +486,7 @@ struct SettingsView: View {
     func panelStartDirectory(for field: SettingsPathField) -> URL? {
         field.panelStartDirectory(
             stored: storedPath(for: field),
-            huggingFaceCache: ModelCache.effectiveLocation(
-                setting: draft.modelCacheDirectory, environmentText: draft.environment
-            ).path
+            huggingFaceCache: draft.effectiveModelCacheLocation.path
         )
     }
 

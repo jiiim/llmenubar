@@ -278,6 +278,7 @@ final class ProcessLaunchTests: XCTestCase {
         let directory = try makeDirectory("adapter")
         let splash = try makeScript(in: directory, "exec /bin/sleep 5")
         var config = configuration(splash: splash, in: directory)
+        config.huggingFaceModel = "owner/Qwen4-35B-A3B-GGUF:Q4"
         config.port = 8_123
         let adapter = directory.appendingPathComponent("default_t3")
         config.loopAdapterPath = adapter.path
@@ -305,12 +306,42 @@ final class ProcessLaunchTests: XCTestCase {
         let directory = try makeDirectory("hub-adapter")
         let splash = try makeScript(in: directory, "exec /bin/sleep 5")
         var config = configuration(splash: splash, in: directory)
+        config.huggingFaceModel = "owner/Qwen4-35B-A3B-GGUF:Q4"
         config.port = 8_123
         config.loopAdapterPath = "owner/repo:mlx/default_t3"
 
         let manager = ProcessManager()
         defer { if manager.isProcessRunning { manager.terminate() } }
         XCTAssertNotNil(manager.launch(configuration: config))
+    }
+
+    func testLaunchAllowsALoopAdapterOnALocalQwen4FolderWithoutQwen4InItsPath() throws {
+        let directory = try makeDirectory("local-qwen4-adapter")
+        let splash = try makeScript(in: directory, "exec /bin/sleep 5")
+        let model = directory.appendingPathComponent("my-model/4bit")
+        try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+        try Data(#"{"model_type": "qwen4_moe"}"#.utf8).write(to: model.appendingPathComponent("config.json"))
+        try Data().write(to: model.appendingPathComponent("model.safetensors"))
+
+        var config = configuration(splash: splash, in: directory)
+        config.modelSource = .local
+        config.modelPath = model.path
+        config.port = 8_123
+        config.loopAdapterPath = "owner/repo:mlx/default_t3"
+
+        let manager = ProcessManager()
+        defer { if manager.isProcessRunning { manager.terminate() } }
+        var failure: String?
+        manager.onLaunchFailure = { failure = $0 }
+        XCTAssertNotNil(manager.launch(configuration: config), failure ?? "local Qwen4 folder with Hub adapter")
+        manager.terminate()
+
+        let adapter = directory.appendingPathComponent("default_t3")
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: adapter.appendingPathComponent("loop_adapter_mlx.json"))
+        try Data().write(to: adapter.appendingPathComponent("loop_adapter_mlx.safetensors"))
+        config.loopAdapterPath = adapter.path
+        XCTAssertNotNil(manager.launch(configuration: config), failure ?? "local Qwen4 folder with local adapter")
     }
 
     func testLaunchCreatesTheChosenCacheFolderOwnerOnly() throws {

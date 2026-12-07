@@ -238,6 +238,29 @@ final class SuggestedModelsTests: XCTestCase {
     }
 }
 
+final class SuggestedLoopAdapterTests: XCTestCase {
+    func testTheSuggestionsAreTheTwoAndThreePassFoldersAsTheEngineTakesThem() {
+        XCTAssertEqual(
+            SuggestedLoopAdapter.all.map(\.value),
+            ["sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2", "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3"]
+        )
+        XCTAssertEqual(SuggestedLoopAdapter.all.map(\.title), ["Two passes", "Three passes"])
+        for suggestion in SuggestedLoopAdapter.all {
+            XCTAssertTrue(SplashOptionValues.isHubLoopAdapter(suggestion.value), suggestion.value)
+        }
+    }
+
+    func testTheyAreOfferedOnlyToAnEngineThatDownloadsAnAdapter() {
+        let flags: Set<String> = ["--model", "--loop-adapter"]
+        let older = SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: flags)
+        let newer = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: flags.union(["--strict-thinking"]))
+        let unknown = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: [])
+        XCTAssertFalse(SuggestedLoopAdapter.isOffered(by: older))
+        XCTAssertTrue(SuggestedLoopAdapter.isOffered(by: newer))
+        XCTAssertTrue(SuggestedLoopAdapter.isOffered(by: unknown), "an engine not inspected is given the benefit of the doubt")
+    }
+}
+
 final class SplashInstallTests: XCTestCase {
     func testKindsFollowThePath() {
         XCTAssertEqual(SplashInstall.kind(ofPath: "/opt/homebrew/bin/splash"), .homebrew)

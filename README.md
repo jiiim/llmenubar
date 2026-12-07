@@ -99,8 +99,8 @@ The upgrade does not quit LLMenuBar or stop the `splash` process it manages. The
 The first time LLMenuBar opens, it asks for two things before starting anything: the inference engine to run and the model to serve. Everything here can be changed later in Settings.
 
 - **Inference Engine.** Homebrew's `splash` and `Splash.app` are listed when they are installed, each with its version and a **Use** button. If an engine is not installed, its item shows how to get it: a copyable `brew install` command or a link to Splash's releases. **Another location** accepts any `splash` executable, such as the one from a source checkout, or a `Splash.app` located elsewhere.
-- **Large Language Model.** Enter a Hugging Face model as `owner/repo`, optionally followed by `:VARIANT`, or pick one from **Suggestions**, which lists our recommended model for each supported Apple silicon memory configuration, from 24 GB up to your Mac's memory. For a private or gated model, optionally add an access token. Or choose **On this Mac** and select a GGUF file or a local model folder.
-- **Download location.** For a Hugging Face model, this shows the download folder, the free space there, and whether the model fits. If your shell profile sets a Hugging Face location, it is detected once here and saved with your choices.
+- **Large Language Model.** Enter a Hugging Face model as `owner/repo`, optionally followed by `:VARIANT`, or pick one from **Suggestions**, which lists our recommended model for each supported Apple silicon memory configuration, from 24 GB up to your Mac's memory. Under the model field, LLMenuBar shows whether the model is already downloaded or how much more it needs and whether it fits. For a private or gated model, optionally add an access token. Or choose **On this Mac** and select a GGUF file or a local model folder.
+- **Download location.** For a Hugging Face model, this shows the download folder and the free space there. If your shell profile sets a Hugging Face location, it is detected once here and saved with your choices.
 
 **Continue** becomes available once both choices work, and it tells you what is missing until then.
 
@@ -113,12 +113,12 @@ The first time LLMenuBar opens, it asks for two things before starting anything:
 The Settings window keeps a draft until you press **Apply**; closing it or pressing **Revert** drops the draft. Applying while Splash is running restarts it so the new command takes effect.
 
 - **General**: the `splash` executable or `Splash.app` and its version, general app behavior, whether the Mac may sleep while the engine answers, extra environment variables for the engine, the command preview, and a way to reset all Splash options.
-- **Model**: Hugging Face or local files; a vision projector and draft folder for local files; a loop adapter for Qwen4, as a folder (Splash 1.7.7 and later) or a Hugging Face repository's folder (1.7.8 and later); a revision, an access token, and a draft folder or a draft repository with an optional revision for Hugging Face; the Hugging Face download location, with free space and whether the chosen model fits; text-only mode; a chat template of your own; and offline mode.
+- **Model**: Hugging Face or local files; a vision projector and draft folder for local files; for a Qwen4 model, a loop adapter, as a folder (Splash 1.7.7 and later) or a Hugging Face repository's folder (1.7.8 and later); a revision, an access token, and a draft folder or a draft repository with an optional revision for Hugging Face, with download status shown under the model, draft repository, and loop adapter fields; the Hugging Face download location and its free space; text-only mode; a chat template of your own; and offline mode.
 - **Server**: whether Splash listens on this Mac only, on every network, or on a UNIX socket, the port, extra hostnames and web origins, and the browser chat page.
 - **Memory**: memory and context limits, how long an idle model stays loaded, streaming from the SSD, how 16-bit weights load, KV-cache, recurrent-state, cached-state, and activation precision, and Neural Engine use and recalibration.
 - **SSD Cache**: the cache size, its daily write budget, how far apart it keeps the points of earlier turns, and whether it is kept across restarts.
 - **API**: the OpenAI and Anthropic endpoints to copy, including this Mac's network names when Splash listens on every network, an optional API key (requested in the browser chat sidebar), and the model names clients may request, including local file names.
-- **Requests**: the thinking effort, for requests that set none or for every request, a thinking token limit and the text that ends it, whether a reply may end while the model is still thinking (**Finish thinking**, Splash 1.7.8 and later), request limits, how long running requests get when the engine stops, how many requests run at once, how the engine schedules them, and sampling defaults for requests that set none.
+- **Requests**: the thinking effort, for requests that set none or for every request, a thinking token limit and the text that ends it, **Strict thinking** for Qwen models whose replies sometimes stop mid-thought (Splash 1.7.8 and later), request limits, how long running requests get when the engine stops, how many requests run at once, how the engine schedules them, and sampling defaults for requests that set none.
 - **Diagnostics**: where the log is kept and how large it may grow, and a switch to make the engine record a crash trace.
 
 <p align="center">
@@ -133,8 +133,8 @@ The [Looped-Qwen4-35B-A3B](https://huggingface.co/sliderforthewin/Looped-Qwen4-3
 
 **With Splash 1.7.8 or later**, name the adapter and Splash downloads it:
 
-1. In **Settings → Model**, choose a Qwen4-35B-A3B model, such as `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` from **Suggestions**.
-2. Under **Loop adapter**, enter `sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3`.
+1. In **Settings → Model**, choose a Qwen4-35B-A3B model, such as `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` from **Suggestions**. The **Loop adapter** section appears once you have.
+2. Under **Loop adapter**, open **Suggestions** and pick **Three passes** (or **Two passes**). That fills in `sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3`, which you can also type.
 3. Press **Apply** (or **Apply & Restart**). Splash starts with `--loop-adapter`, which the command preview in **General** shows.
 
 With **Work offline** on, the adapter must already be in your Hugging Face cache.
@@ -149,7 +149,7 @@ It saves into your Hugging Face cache, `~/.cache/huggingface/hub` unless you hav
 
 You can also download each folder's two files, `loop_adapter_mlx.json` and `loop_adapter_mlx.safetensors`, from the repository's Files page. Then:
 
-1. In **Settings → Model**, choose a Qwen4-35B-A3B model, such as `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` from **Suggestions**.
+1. In **Settings → Model**, choose a Qwen4-35B-A3B model, such as `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` from **Suggestions**. The **Loop adapter** section appears once you have.
 2. Under **Loop adapter**, press **Choose Folder…**. The chooser opens in your Hugging Face cache. Open `models--sliderforthewin--Looped-Qwen4-35B-A3B`, then `snapshots`, the one folder inside it, `mlx`, and `default_t3`, and press **Open**.
 3. Press **Apply** (or **Apply & Restart**). Splash starts with `--loop-adapter`, which the command preview in **General** shows.
 

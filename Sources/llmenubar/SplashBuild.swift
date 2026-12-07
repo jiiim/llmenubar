@@ -97,6 +97,20 @@ struct SplashBuild: Equatable, Sendable {
     /// option stands for the first.
     var supportsUnixSocket: Bool { supports("--reasoning-effort") }
 
+    /// The Splash releases whose offline rules and installed-model layout the
+    /// offline checks were read from. A later release may have changed either,
+    /// so for any other build those checks stay silent and Splash decides.
+    static let offlineChecksVerified: Set<String> = ["1.7.8"]
+
+    /// Whether the offline checks (what is downloaded, and so what Apply
+    /// refuses while working offline) match this build. False for a build
+    /// whose release is not exactly one of those read, such as a newer
+    /// release, a build between releases, or one not inspected.
+    var offlineChecksMatch: Bool {
+        guard isSplash, let displayVersion else { return false }
+        return Self.offlineChecksVerified.contains(displayVersion)
+    }
+
     /// Whether `--loop-adapter` takes `OWNER/REPO:FOLDER`. Release 1.7.8 added
     /// that and `--strict-thinking` together, and the help's list of options
     /// does not say what values one takes, so the second option stands for the

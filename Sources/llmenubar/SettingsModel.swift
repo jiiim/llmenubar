@@ -87,6 +87,13 @@ struct SettingsDerivedInputs: Equatable, Hashable {
     let draftModel: String
     let loopAdapterPath: String
     let chatTemplatePath: String
+    let offline: Bool
+    /// The model and revisions, which only a setting to work offline looks for in the cache.
+    let offlineModel: String
+    let offlineRevision: String
+    let offlineDraftRevision: String
+    /// Where the Hugging Face cache is, which offline checks look in.
+    let cachePath: String
 
     init(_ config: ServerConfiguration.Config) {
         splashPath = config.splashPath
@@ -97,6 +104,11 @@ struct SettingsDerivedInputs: Equatable, Hashable {
         draftModel = config.draftModel
         loopAdapterPath = config.loopAdapterPath
         chatTemplatePath = config.chatTemplatePath
+        offline = config.offline
+        offlineModel = config.offline && config.modelSource == .huggingFace ? config.huggingFaceModel : ""
+        offlineRevision = config.offline && config.modelSource == .huggingFace ? config.revision : ""
+        offlineDraftRevision = config.offline && config.usesDraftRepository ? config.draftRevision : ""
+        cachePath = config.effectiveModelCacheLocation.path
     }
 }
 

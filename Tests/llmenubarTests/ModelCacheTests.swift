@@ -200,6 +200,16 @@ final class ModelCacheTests: XCTestCase {
         )
     }
 
+    func testAnMTPHeadAndAnImportanceMatrixAreNotFetched() {
+        let files = ["M-Q8_0.gguf", "mtp-M-Q8_0.gguf", "imatrix-M-Q8_0.gguf", "M-Q8_0-imatrix.gguf",
+                     "M-Q8_0.imatrix.gguf", "mmproj-M-BF16.gguf"]
+        XCTAssertEqual(
+            HubModelFiles.needed(from: files.map { HubFile(name: $0, bytes: 1) }, variant: "Q8_0", languageOnly: false)
+                .map(\.name),
+            ["M-Q8_0.gguf", "mmproj-M-BF16.gguf"]
+        )
+    }
+
     func testASplitGGUFWithoutItsLastPartTakesTheSharedTable() {
         func names(_ files: [String], _ variant: String) -> [String] {
             HubModelFiles.needed(from: files.map { HubFile(name: $0, bytes: 1) }, variant: variant, languageOnly: true)
@@ -214,6 +224,33 @@ final class ModelCacheTests: XCTestCase {
         let whole = [q4, "M-Q4-00002-of-00002.gguf"]
         XCTAssertEqual(names(whole + tables, "Q4"), whole, "a whole split GGUF takes no table")
         XCTAssertEqual(names(["M-Q4.gguf"] + tables, "Q4"), ["M-Q4.gguf"])
+
+        // Only root split GGUFs take the shared table, matching Splash 1.7.8.
+        let nested = "Q4/M-Q4-00001-of-00002.gguf"
+        XCTAssertEqual(names([nested] + tables, "Q4"), [nested], "subfolder split GGUFs take no shared table")
+        XCTAssertTrue(HubModelFiles.isWhole([HubFile(name: q4, bytes: 1), HubFile(name: "ngram/M-ngram-Q8_0.gguf", bytes: 1)]))
+        XCTAssertFalse(HubModelFiles.isWhole([HubFile(name: nested, bytes: 1), HubFile(name: "ngram/M-ngram-Q8_0.gguf", bytes: 1)]))
+    }
+
+    func testMalformedGGUFShardCountsDoNotCrash() throws {
+        XCTAssertFalse(HubModelFiles.isWhole([HubFile(name: "model-Q4-00001-of-00000.gguf", bytes: 1)]))
+        XCTAssertFalse(HubModelFiles.isWhole([HubFile(name: "model-Q4-00000-of-00000.gguf", bytes: 1)]))
+        XCTAssertFalse(HubModelFiles.isWhole([HubFile(name: "model-Q4-00000-of-00001.gguf", bytes: 1)]))
+        XCTAssertTrue(HubModelFiles.isWhole([HubFile(name: "model-Q4-00001-of-00001.gguf", bytes: 1)]))
+        XCTAssertTrue(HubModelFiles.isWhole([
+            HubFile(name: "model-Q4-00001-of-00001.gguf", bytes: 1),
+            HubFile(name: "ngram/model-ngram-Q8_0.gguf", bytes: 1),
+        ]))
+
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        let snapshot = cache.appendingPathComponent("models--o--m-GGUF/snapshots/\(commit)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        FileManager.default.createFile(
+            atPath: snapshot.appendingPathComponent("model-Q4-00001-of-00000.gguf").path,
+            contents: Data()
+        )
+        XCTAssertFalse(ModelCache.holdsModel("o/m-GGUF:Q4", revision: commit, in: cache.path))
     }
 
     func testARepositoryWithNoVariantIsItsWeights() {
@@ -228,6 +265,60 @@ final class ModelCacheTests: XCTestCase {
             HubModelFiles.needed(from: mlx, variant: nil, languageOnly: false).map(\.name),
             ["config.json", "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
         )
+
+        // A repository without safetensors and with a single root GGUF selects that GGUF.
+        let singleGGUF = [
+            HubFile(name: "README.md", bytes: 500),
+            HubFile(name: "model-Q4.gguf", bytes: 10_000),
+            HubFile(name: "mmproj-F16.gguf", bytes: 1_000),
+            HubFile(name: "mtp-model-Q4.gguf", bytes: 200),
+        ]
+        XCTAssertEqual(
+            HubModelFiles.needed(from: singleGGUF, variant: nil, languageOnly: false).map(\.name),
+            ["model-Q4.gguf", "mmproj-F16.gguf"]
+        )
+        XCTAssertEqual(
+            HubModelFiles.needed(from: singleGGUF, variant: nil, languageOnly: true).map(\.name),
+            ["model-Q4.gguf"]
+        )
+        // Multiple root GGUFs or folder-only GGUFs require :VARIANT.
+        let multiGGUF = [
+            HubFile(name: "model-Q4.gguf", bytes: 10_000),
+            HubFile(name: "model-Q8.gguf", bytes: 20_000),
+        ]
+        XCTAssertEqual(HubModelFiles.needed(from: multiGGUF, variant: nil, languageOnly: true), [])
+        let folderOnly = [HubFile(name: "Q4/model-Q4.gguf", bytes: 10_000)]
+        XCTAssertEqual(HubModelFiles.needed(from: folderOnly, variant: nil, languageOnly: true), [])
+    }
+
+    func testOfflineCacheFallbackMatchesSplashForDefaultBranchVariantsOnly() throws {
+        let cache = try makeDirectory()
+        let commitA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let commitB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        func place(_ repo: String, commit: String, file: String, ref: String? = nil) throws {
+            let repoDir = cache.appendingPathComponent("models--\(repo.replacingOccurrences(of: "/", with: "--"))")
+            let target = repoDir.appendingPathComponent("snapshots/\(commit)/\(file)")
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: target)
+            if let ref {
+                let refFile = repoDir.appendingPathComponent("refs/\(ref)")
+                try FileManager.default.createDirectory(at: refFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(commit.utf8).write(to: refFile)
+            }
+        }
+
+        // Default branch refs/main points to an incomplete commitB while commitA holds :Q4 whole.
+        try place("o/m-GGUF", commit: commitA, file: "m-Q4.gguf")
+        try place("o/m-GGUF", commit: commitB, file: "mmproj-F16.gguf", ref: "main")
+        XCTAssertTrue(ModelCache.holdsModel("o/m-GGUF:Q4", in: cache.path), "default-branch :VARIANT falls back across snapshots")
+        XCTAssertFalse(ModelCache.holdsModel("o/m-GGUF:Q4", revision: "v2", in: cache.path), "named revision never scans unrelated snapshots")
+        XCTAssertFalse(ModelCache.holdsModel("o/m-GGUF:Q4", revision: "../main", in: cache.path), "unsafe ref path rejected")
+
+        // Without :VARIANT (single root GGUF), Splash does not fall back to another snapshot.
+        try place("o/one-GGUF", commit: commitA, file: "one-Q4.gguf")
+        try place("o/one-GGUF", commit: commitB, file: "README.md", ref: "main")
+        XCTAssertFalse(ModelCache.holdsModel("o/one-GGUF", in: cache.path))
+        XCTAssertTrue(ModelCache.holdsModel("o/one-GGUF", revision: commitA, in: cache.path))
     }
 
     func testTheHubListingIsDecoded() throws {
@@ -278,6 +369,71 @@ final class ModelCacheTests: XCTestCase {
         XCTAssertEqual(none.outcome, .unknown)
         let junk = await ModelStorageReport.assess(model: "oops", languageOnly: true, location: place, listing: small)
         XCTAssertEqual(junk.outcome, .unknown)
+    }
+
+    func testDraftAndLoopAdapterStorageReports() async throws {
+        let cache = try makeDirectory()
+        let place = ModelCache.Location(path: cache.path, source: .llmenubar)
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+
+        // Single-file draft with optional mask embedding.
+        let singleListing = [
+            HubFile(name: "config.json", bytes: 100),
+            HubFile(name: "model.safetensors", bytes: 5_000),
+            HubFile(name: "mask_embedding.safetensors", bytes: 400),
+            HubFile(name: "README.md", bytes: 9_000),
+        ]
+        let singleMissing = await ModelStorageReport.assessDraft(
+            " o/draft ", location: place, listing: singleListing, resolvedCommit: commit
+        )
+        XCTAssertEqual(singleMissing.outcome, .fits(bytes: 5_500))
+
+        let draftSnap = cache.appendingPathComponent("models--o--draft/snapshots/\(commit)")
+        try FileManager.default.createDirectory(at: draftSnap, withIntermediateDirectories: true)
+        for name in ["config.json", "model.safetensors", "mask_embedding.safetensors"] {
+            FileManager.default.createFile(atPath: draftSnap.appendingPathComponent(name).path, contents: Data())
+        }
+        let singleCached = await ModelStorageReport.assessDraft(
+            "o/draft", location: place, listing: singleListing, resolvedCommit: commit
+        )
+        XCTAssertEqual(singleCached.outcome, .alreadyDownloaded)
+
+        // Sharded draft.
+        let shardedListing = [
+            HubFile(name: "config.json", bytes: 100),
+            HubFile(name: "model.safetensors.index.json", bytes: 200),
+            HubFile(name: "model-00001-of-00002.safetensors", bytes: 3_000),
+            HubFile(name: "model-00002-of-00002.safetensors", bytes: 4_000),
+        ]
+        let shardedMissing = await ModelStorageReport.assessDraft(
+            "o/sharded", location: place, listing: shardedListing, resolvedCommit: commit
+        )
+        XCTAssertEqual(shardedMissing.outcome, .fits(bytes: 7_300))
+
+        // Loop adapter with outer slashes and whitespace.
+        let adapterListing = [
+            HubFile(name: "mlx/default_t3/loop_adapter_mlx.json", bytes: 50),
+            HubFile(name: "mlx/default_t3/loop_adapter_mlx.safetensors", bytes: 24_000),
+        ]
+        let adapterMissing = await ModelStorageReport.assessLoopAdapter(
+            " o/adapter:/mlx/default_t3/ ", location: place, listing: adapterListing, resolvedCommit: commit
+        )
+        XCTAssertEqual(adapterMissing.outcome, .fits(bytes: 24_050))
+
+        let adapterMalformed = await ModelStorageReport.assessLoopAdapter(
+            "o/adapter:mlx//default_t3", location: place, listing: adapterListing, resolvedCommit: commit
+        )
+        XCTAssertEqual(adapterMalformed.outcome, .unknown)
+
+        let adapterSnap = cache.appendingPathComponent("models--o--adapter/snapshots/\(commit)/mlx/default_t3")
+        try FileManager.default.createDirectory(at: adapterSnap, withIntermediateDirectories: true)
+        for name in SplashOptionValues.loopAdapterFiles {
+            FileManager.default.createFile(atPath: adapterSnap.appendingPathComponent(name).path, contents: Data())
+        }
+        let adapterCached = await ModelStorageReport.assessLoopAdapter(
+            "o/adapter:mlx/default_t3", location: place, listing: adapterListing, resolvedCommit: commit
+        )
+        XCTAssertEqual(adapterCached.outcome, .alreadyDownloaded)
     }
 
     func testOnlyTheMissingFilesCount() async throws {

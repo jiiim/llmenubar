@@ -45,9 +45,9 @@ extension SettingsView {
                     note: "A sentence that turns to the answer where a thinking budget runs out."
                 )
                 toggleRow(
-                    "Finish thinking",
+                    "Strict thinking",
                     isOn: $editor.draft.strictThinking,
-                    note: "A reply cannot end while the model is still thinking. Some models stop mid-thought, which leaves a coding agent a reply of reasoning alone. Thinking tokens bounds how long the thinking then runs. Needs Splash 1.7.8 or later."
+                    note: "Leave off unless replies sometimes end with reasoning and no answer or tool call, which a coding agent takes for a finished turn. Qwen4-35B-A3B and Qwen3.8-Flash-Next do this now and then in long turns. On, a reply cannot end until its thinking closes, so thinking that would have stopped runs on and some replies come out differently; Thinking tokens bounds it. It acts on the Qwen models, not on Inkling or Flint. Needs Splash 1.7.8 or later."
                 )
                 if let error = validationErrors[.strictThinking] {
                     validationLabel(error, for: .strictThinking)

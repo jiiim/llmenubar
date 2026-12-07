@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright James Martin
 // SPDX-License-Identifier: MIT
 
+import Darwin
 import Foundation
 
 /// Where Hugging Face models download to, and what it takes to put one there.
@@ -80,7 +81,7 @@ enum ModelCache {
         return nil
     }
 
-    private static func absolute(_ path: String, home: String) -> String {
+    static func absolute(_ path: String, home: String) -> String {
         var expanded = path
         if expanded == "~" { expanded = home } else if expanded.hasPrefix("~/") { expanded = home + expanded.dropFirst() }
         return (expanded as NSString).standardizingPath
@@ -123,6 +124,12 @@ enum ModelCache {
         "models--" + repository.replacingOccurrences(of: "/", with: "--")
     }
 
+    /// Whether `text` is a full 40-character hexadecimal Git commit SHA.
+    static func isCommitHash(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count == 40 && trimmed.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
     /// Whether `file` of `repository` is already in the cache, under any
     /// revision.
     static func holds(_ file: String, of repository: String, in cache: String, commit: String? = nil) -> Bool {
@@ -133,6 +140,197 @@ enum ModelCache {
         }
         guard let revisions = try? FileManager.default.contentsOfDirectory(atPath: snapshots) else { return false }
         return revisions.contains { FileManager.default.fileExists(atPath: "\(snapshots)/\($0)/\(file)") }
+    }
+
+    private static func isSafeRelativePath(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.hasSuffix("/"),
+              !path.contains("\\"),
+              path.unicodeScalars.allSatisfy({ $0.value >= 32 })
+        else { return false }
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        return components.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    /// The commit recorded under `refs/<revision>` (or `refs/main` when
+    /// `revision` is blank) in `cache`, or nil when none is recorded.
+    static func commit(forRevision revision: String, of repository: String, in cache: String) -> String? {
+        let trimmed = revision.trimmingCharacters(in: .whitespacesAndNewlines)
+        let refName = trimmed.isEmpty ? "main" : trimmed
+        guard isSafeRelativePath(refName) else { return nil }
+        let reference = "\(cache)/\(repositoryFolder(repository))/refs/\(refName)"
+        guard let text = try? String(contentsOfFile: reference, encoding: .utf8) else { return nil }
+        let commit = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isCommitHash(commit) ? commit.lowercased() : nil
+    }
+
+    /// The revision the cache records for `repository`'s default branch, which
+    /// is what an engine that works offline starts from. Nil when it records
+    /// none.
+    static func defaultBranchCommit(of repository: String, in cache: String) -> String? {
+        commit(forRevision: "", of: repository, in: cache)
+    }
+
+    /// Whether the cache holds both files of the loop adapter
+    /// `OWNER/REPO:FOLDER` at its repository's default branch.
+    static func holdsLoopAdapter(_ adapter: String, in cache: String) -> Bool {
+        guard let parsed = SplashOptionValues.hubLoopAdapter(adapter),
+              let commit = defaultBranchCommit(of: parsed.repository, in: cache)
+        else { return false }
+        return SplashOptionValues.loopAdapterFiles.allSatisfy {
+            holds("\(parsed.folder)/\($0)", of: parsed.repository, in: cache, commit: commit)
+        }
+    }
+
+    private static func snapshotDirectory(of repository: String, commit: String, in cache: String) -> String? {
+        guard isCommitHash(commit) else { return nil }
+        let root = "\(cache)/\(repositoryFolder(repository))/snapshots/\(commit.lowercased())"
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: root, isDirectory: &isDirectory) && isDirectory.boolValue
+            ? root : nil
+    }
+
+    /// The snapshot folders of `repository` that Splash may read offline:
+    /// - A pinned 40-character commit SHA uses only its own snapshot.
+    /// - A named branch or tag uses only the commit recorded in `refs/<revision>`.
+    /// - The default branch uses `refs/main`; when `allowFallbackSnapshots` is
+    ///   true (a GGUF `:VARIANT` selection, matching Splash's `_cached_holding`),
+    ///   other cached snapshots of `repository` are also checked if `refs/main`
+    ///   exists and lacks the variant.
+    private static func cachedSnapshotRoots(
+        of repository: String,
+        revision: String = "",
+        allowFallbackSnapshots: Bool = false,
+        in cache: String
+    ) -> [String] {
+        let trimmed = revision.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isCommitHash(trimmed) {
+            return snapshotDirectory(of: repository, commit: trimmed, in: cache).map { [$0] } ?? []
+        }
+        guard let recordedCommit = commit(forRevision: trimmed, of: repository, in: cache),
+              let primary = snapshotDirectory(of: repository, commit: recordedCommit, in: cache)
+        else { return [] }
+        guard trimmed.isEmpty, allowFallbackSnapshots else { return [primary] }
+        let snapshots = "\(cache)/\(repositoryFolder(repository))/snapshots"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: snapshots)) ?? []
+        var roots = [primary]
+        for name in names where isCommitHash(name) && name.lowercased() != recordedCommit {
+            if let root = snapshotDirectory(of: repository, commit: name, in: cache) {
+                roots.append(root)
+            }
+        }
+        return roots
+    }
+
+    private static func files(inSnapshot root: String) -> [String] {
+        let names = FileManager.default.enumerator(atPath: root)?.compactMap { $0 as? String } ?? []
+        return names.filter { name in
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: "\(root)/\(name)", isDirectory: &isDirectory) && !isDirectory.boolValue
+        }
+    }
+
+    /// The files of each eligible revision of `repository` in the cache, as
+    /// names under the revision. A link to a file that is not there is not a
+    /// file.
+    static func cachedRevisions(of repository: String, revision: String = "", in cache: String) -> [[String]] {
+        cachedSnapshotRoots(of: repository, revision: revision, in: cache).map(files(inSnapshot:))
+    }
+
+    /// Tensor name prefixes belonging to an MLX vision tower (Splash
+    /// `upstream.VISION_TOWER`), omitted when serving `--language-only`.
+    private static let visionTowerPrefixes = ["vision_tower.", "model.visual.", "model.vision_tower."]
+
+    /// Whether a cached snapshot holds a complete MLX checkpoint:
+    /// `config.json`, the required tokenizer files (`tokenizer.json` and
+    /// `tokenizer_config.json` at root, or under `tokenizer-compat/` when the
+    /// root has no `tokenizer.json`), and either `model.safetensors` or every
+    /// required shard listed in `model.safetensors.index.json`.
+    private static func holdsMLXSnapshot(at root: String, files names: Set<String>, languageOnly: Bool) -> Bool {
+        guard names.contains("config.json") else { return false }
+        let tokenizerPrefix = !names.contains("tokenizer.json") && names.contains("tokenizer-compat/tokenizer.json")
+            ? "tokenizer-compat/" : ""
+        guard names.contains(tokenizerPrefix + "tokenizer.json"),
+              names.contains(tokenizerPrefix + "tokenizer_config.json")
+        else { return false }
+        if names.contains("model.safetensors.index.json") {
+            guard let shards = shardedSafetensorsFiles(
+                in: "\(root)/model.safetensors.index.json",
+                excludingPrefixes: languageOnly ? visionTowerPrefixes : []
+            ), !shards.isEmpty else { return false }
+            return shards.allSatisfy(names.contains)
+        }
+        return names.contains("model.safetensors")
+    }
+
+    /// Whether some eligible revision in the cache holds the Hugging Face model
+    /// whole, which is what an engine that works offline needs: every part of
+    /// the variant's split GGUF, a complete MLX safetensors checkpoint, or a
+    /// single root GGUF when no variant was named.
+    static func holdsModel(
+        _ model: String,
+        revision: String = "",
+        languageOnly: Bool = false,
+        in cache: String
+    ) -> Bool {
+        guard let parsed = HubModelFiles.parse(model) else { return false }
+        let roots = cachedSnapshotRoots(
+            of: parsed.repository,
+            revision: revision,
+            allowFallbackSnapshots: parsed.variant != nil,
+            in: cache
+        )
+        return roots.contains { root in
+            let names = files(inSnapshot: root)
+            if parsed.variant == nil {
+                if names.contains(where: { $0.lowercased().hasSuffix(".safetensors") }) {
+                    return holdsMLXSnapshot(at: root, files: Set(names), languageOnly: languageOnly)
+                }
+                let hubFiles = names.map { HubFile(name: $0, bytes: nil) }
+                let needed = HubModelFiles.singleRootGGUF(in: hubFiles)
+                return !needed.isEmpty && HubModelFiles.isWhole(needed)
+            }
+            let hubFiles = names.map { HubFile(name: $0, bytes: nil) }
+            let needed = HubModelFiles.needed(from: hubFiles, variant: parsed.variant, languageOnly: true)
+            return !needed.isEmpty && HubModelFiles.isWhole(needed)
+        }
+    }
+
+    /// Whether some eligible revision in the cache holds a draft repository's
+    /// files: `config.json`, and either `model.safetensors` or every shard
+    /// listed in `model.safetensors.index.json`.
+    static func holdsDraft(_ repository: String, revision: String = "", in cache: String) -> Bool {
+        let trimmed = repository.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SplashModel.isRepositoryID(trimmed) else { return false }
+        return cachedSnapshotRoots(of: trimmed, revision: revision, in: cache).contains { root in
+            let names = Set(files(inSnapshot: root))
+            guard names.contains("config.json") else { return false }
+            if names.contains("model.safetensors.index.json") {
+                guard let shards = shardedSafetensorsFiles(in: "\(root)/model.safetensors.index.json"),
+                      !shards.isEmpty
+                else { return false }
+                return shards.allSatisfy(names.contains)
+            }
+            return names.contains("model.safetensors")
+        }
+    }
+
+    private static func shardedSafetensorsFiles(
+        in indexPath: String,
+        excludingPrefixes: [String] = []
+    ) -> Set<String>? {
+        guard let data = FileManager.default.contents(atPath: indexPath),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let weightMap = json["weight_map"] as? [String: Any],
+              !weightMap.isEmpty
+        else { return nil }
+        var shards: Set<String> = []
+        for (tensor, value) in weightMap {
+            guard let name = value as? String, !name.isEmpty else { return nil }
+            if excludingPrefixes.contains(where: { tensor.hasPrefix($0) }) { continue }
+            guard !name.contains("/"), name.hasSuffix(".safetensors") else { return nil }
+            shards.insert(name)
+        }
+        return shards
     }
 
     // MARK: Progress

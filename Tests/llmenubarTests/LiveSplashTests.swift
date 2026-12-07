@@ -135,7 +135,8 @@ final class LiveSplashTests: XCTestCase {
 
         var base = ServerConfiguration.Config()
         base.splashPath = splash
-        base.huggingFaceModel = "owner/repo:Q4"
+        // A loop adapter is refused for any other model.
+        base.huggingFaceModel = "owner/Qwen4-35B-A3B-GGUF:Q4"
         let derived = SplashDerivedState.compute(for: base)
         XCTAssertTrue(derived.build.isSplash)
         XCTAssertFalse(derived.build.serveFlags.isEmpty, "the engine's help should have been read")
@@ -486,6 +487,71 @@ final class LiveSplashTests: XCTestCase {
                 output.contains("must name a folder holding \(SplashOptionValues.loopAdapterManifest)"), parserRefuses,
                 "\(folder.lastPathComponent): Splash said: \(output.suffix(300))"
             )
+        }
+    }
+
+    /// Splash 1.7.8 adds `--strict-thinking` and `OWNER/REPO:FOLDER` for
+    /// `--loop-adapter`. The app refuses every repository adapter value Splash's
+    /// parser refuses, plus malformed inner paths (`//`, `.`, globs) that
+    /// Splash's Hub loader rejects when reading the adapter files.
+    func testTheOptionsOfSplash178AreTakenAsTheAppSendsThem() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        var base = ServerConfiguration.Config()
+        base.splashPath = splash
+        base.huggingFaceModel = "owner/Qwen4-35B-A3B-does-not-exist:Q4"
+        base.offline = true
+        base.port = 8_797
+        let derived = SplashDerivedState.compute(for: base)
+        guard derived.build.supports("--strict-thinking") else {
+            throw XCTSkip("this Splash predates the options of 1.7.8")
+        }
+
+        func parserRefuses(_ config: ServerConfiguration.Config) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher.executable)
+            process.arguments = launcher.leadingArguments + SplashCommand.arguments(configuration: config)
+            process.environment = SplashCommand.launchEnvironment(configuration: config, launcher: launcher)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return !output.contains("cannot resolve")
+        }
+
+        var strict = base
+        strict.strictThinking = true
+        XCTAssertNil(strict.validationErrors(derived: derived)[.strictThinking])
+        XCTAssertFalse(try parserRefuses(strict), "--strict-thinking")
+
+        let cases: [(adapter: String, parserRefuses: Bool, appRefuses: Bool)] = [
+            ("owner/repo:mlx/default_t2", false, false),
+            ("owner/repo:/mlx/default_t2/", false, false),
+            ("owner/repo:", true, true),
+            ("owner/repo:/", true, true),
+            ("owner/repo:../x", true, true),
+            ("owner/repo:mlx/..", true, true),
+            ("owner/repo:mlx//default_t2/", false, true),
+            ("owner/repo:./mlx/default_t2", false, true),
+            ("owner/repo:mlx/a*b", false, true),
+        ]
+        var onlineDerived = derived
+        onlineDerived.offlineIssues = [:]
+        for item in cases {
+            var config = base
+            config.offline = false
+            config.loopAdapterPath = item.adapter
+            XCTAssertEqual(
+                config.validationErrors(derived: onlineDerived)[.loopAdapterPath] != nil, item.appRefuses,
+                "app: \(item.adapter)"
+            )
+            config.offline = true
+            XCTAssertEqual(try parserRefuses(config), item.parserRefuses, "Splash parser: \(item.adapter)")
         }
     }
 

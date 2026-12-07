@@ -27,10 +27,36 @@ enum ModelFamily {
 
     /// Whether `config` is set to serve a Qwen4 model.
     static func isQwen4(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
-        guard let name = name(of: config, localIdentity: localIdentity), name.contains("qwen4") else { return false }
+        guard let name = name(of: config, localIdentity: localIdentity) else { return false }
+        return isQwen4Name(name)
+    }
+
+    /// Whether `config` may use a Qwen4 loop adapter: true for known Qwen4
+    /// models and for models whose family cannot be told from their name or
+    /// local metadata (such as renamed GGUFs or fine-tunes, which defer to
+    /// Splash); false when no model is named or when the name identifies
+    /// another Splash family.
+    static func allowsLoopAdapter(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
+        guard let name = name(of: config, localIdentity: localIdentity) else { return false }
+        if isQwen4Name(name) { return true }
+        return !isKnownNonQwen4Name(name)
+    }
+
+    private static func isQwen4Name(_ name: String) -> Bool {
+        guard name.contains("qwen4") else { return false }
         // Qwen3.8-Flash-Next is built on the Qwen4Exp architecture, and an MLX
         // folder of it says `qwen4_exp`: it has the 256K window of Qwen3.8.
         return name.range(of: #"qwen4[-_ ]?exp"#, options: .regularExpression) == nil
+    }
+
+    /// Whether `name` clearly identifies one of Splash's non-looping families
+    /// (Qwen3.x, Qwen4Exp / Flash-Next, Ornith, Inkling, Flint).
+    private static func isKnownNonQwen4Name(_ name: String) -> Bool {
+        name.contains("qwen3")
+            || name.contains("inkling")
+            || name.range(of: #"qwen4[-_ ]?exp"#, options: .regularExpression) != nil
+            || name.range(of: #"(?:^|[^a-z0-9])flint(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
+            || name.range(of: #"(?:^|[^a-z0-9])ornith(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
     }
 
     /// The model's own name, without the owner of a Hub repository: the

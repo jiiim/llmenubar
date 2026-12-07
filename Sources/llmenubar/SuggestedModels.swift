@@ -148,3 +148,58 @@ struct ModelSuggestionsMenu: View {
         }
     }
 }
+
+/// A looped Qwen4 adapter offered by name: one folder of the Looped
+/// Qwen4-35B-A3B repository, which Splash 1.7.8 downloads. An older engine
+/// takes a folder on this Mac only.
+struct SuggestedLoopAdapter: Equatable, Identifiable, Sendable {
+    let title: String
+    /// The folder in the repository.
+    let folder: String
+
+    static let repository = "sliderforthewin/Looped-Qwen4-35B-A3B"
+
+    var id: String { value }
+
+    /// What `--loop-adapter` takes: `OWNER/REPO:FOLDER`.
+    var value: String { "\(Self.repository):\(folder)" }
+
+    /// Two passes generate faster; three make the most of the loop.
+    static let all: [SuggestedLoopAdapter] = [
+        .init(title: "Two passes", folder: "mlx/default_t2"),
+        .init(title: "Three passes", folder: "mlx/default_t3"),
+    ]
+
+    /// Whether the engine downloads an adapter named by repository.
+    static func isOffered(by build: SplashBuild) -> Bool { build.supportsHubLoopAdapter }
+}
+
+/// The adapters as a menu that fills the adapter field. The field still takes
+/// a folder on this Mac, which an engine since 1.7.7 reads.
+struct LoopAdapterSuggestionsMenu: View {
+    @Binding var adapter: String
+    let build: SplashBuild
+
+    var body: some View {
+        let offered = SuggestedLoopAdapter.isOffered(by: build)
+        let current = adapter.trimmingCharacters(in: .whitespaces)
+        Menu("Suggestions") {
+            ForEach(SuggestedLoopAdapter.all) { suggestion in
+                Button {
+                    adapter = suggestion.value
+                } label: {
+                    if current == suggestion.value {
+                        Label(suggestion.title, systemImage: "checkmark")
+                    } else {
+                        Text(suggestion.title)
+                    }
+                }
+            }
+        }
+        .fixedSize()
+        .disabled(!offered)
+        .help(offered
+            ? "A looped adapter from \(SuggestedLoopAdapter.repository), which the engine downloads"
+            : "Needs Splash 1.7.8 or later. This engine takes an adapter folder on this Mac.")
+    }
+}

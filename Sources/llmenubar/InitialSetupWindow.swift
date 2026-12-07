@@ -474,6 +474,13 @@ struct InitialSetupView: View {
                             .accessibilityLabel("Hugging Face model")
                         ModelSuggestionsMenu(model: $huggingFaceModel, build: chosenBuild)
                     }
+                    ModelDownloadStatusView(
+                        model: huggingFaceModel,
+                        languageOnly: false,
+                        setting: modelCacheDirectory,
+                        environmentText: "",
+                        token: huggingFaceToken
+                    )
                     Text("For example unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M. The engine downloads it on the first start.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -508,7 +515,8 @@ struct InitialSetupView: View {
                         languageOnly: false,
                         setting: modelCacheDirectory,
                         environmentText: "",
-                        token: huggingFaceToken
+                        token: huggingFaceToken,
+                        showsOutcome: false
                     )
                     HStack {
                         Button("Choose Folder…") {

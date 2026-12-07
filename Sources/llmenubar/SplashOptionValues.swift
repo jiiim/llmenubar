@@ -19,12 +19,33 @@ enum SplashOptionValues {
     static let loopAdapterFiles = [loopAdapterManifest, loopAdapterWeights]
 
     /// `OWNER/REPO:FOLDER`, an adapter's folder in a Hugging Face repository,
+    /// which Splash 1.7.8 downloads when it starts. Outer slashes on the folder
+    /// are stripped as Splash's `parse_loop_adapter` does; inner empty segments,
+    /// `.` or `..`, glob characters, backslashes and control characters are
+    /// refused, matching Splash's `is_safe_path`.
+    static func hubLoopAdapter(_ text: String) -> (repository: String, folder: String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let repository = String(parts[0])
+        guard SplashModel.isRepositoryID(repository) else { return nil }
+        var folder = parts[1]
+        while folder.first == "/" { folder = folder.dropFirst() }
+        while folder.last == "/" { folder = folder.dropLast() }
+        guard !folder.isEmpty else { return nil }
+        let forbidden = Set("\\*?[]")
+        guard !folder.contains(where: { forbidden.contains($0) }),
+              folder.unicodeScalars.allSatisfy({ $0.value >= 32 })
+        else { return nil }
+        let segments = folder.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
+        return (repository, String(folder))
+    }
+
+    /// `OWNER/REPO:FOLDER`, an adapter's folder in a Hugging Face repository,
     /// which Splash 1.7.8 downloads when it starts.
     static func isHubLoopAdapter(_ text: String) -> Bool {
-        let parts = text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, SplashModel.isRepositoryID(String(parts[0])) else { return false }
-        let folders = parts[1].split(separator: "/")
-        return !folders.isEmpty && !folders.contains("..")
+        hubLoopAdapter(text) != nil
     }
 
     /// The words Splash takes for "choose for me" in the options that have it.

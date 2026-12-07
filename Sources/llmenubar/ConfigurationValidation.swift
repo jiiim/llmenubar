@@ -17,16 +17,82 @@ struct SplashDerivedState: Equatable, Sendable {
     var visionProjectorIssue: String?
     var draftIssue: String?
     var loopAdapterIssue: String?
+    /// What the engine would fetch from Hugging Face that is not in the cache,
+    /// while it works offline: the model, a named draft, a repository's
+    /// loop adapter. Each is a message for its field.
+    var offlineIssues: [ServerConfiguration.Config.Field: String] = [:]
     var chatTemplateIssue: String?
     /// What `ModelFamily.identity(ofLocalPath:)` read of the local model.
     var localModelIdentity: String?
-    /// Whether the model's own context limit is left to Splash, which names
-    /// it when it refuses a context. The launch sets it for a local model,
-    /// whose files it does not read for this.
-    var leavesModelContextLimitToSplash = false
+    /// Whether model-family checks (context limit above 1,010,000 tokens and
+    /// Qwen4-only loop adapters) are left to Splash. The launch sets this for a
+    /// local model, whose files it does not read on the main queue.
+    var leavesModelIdentityToSplash = false
+
+    /// What a field is told when it names something the engine must download
+    /// and the setting is to work offline.
+    static func offlineMessage(for field: ServerConfiguration.Config.Field) -> String {
+        let turnOff = "Work offline is on, and this \(field.offlineSubject) is not downloaded. Turn Work offline off for one start"
+        return field == .loopAdapterPath
+            ? "\(turnOff), or choose the adapter's folder on this Mac."
+            : "\(turnOff)."
+    }
+
+    /// The same for the switch itself: what its setting leaves undownloaded.
+    var offlineSummary: String? {
+        Self.formatOfflineSummary(fields: offlineIssues.keys)
+    }
+
+    /// Like `offlineSummary`, ignoring issues for fields `config` no longer uses
+    /// while a new derived refresh is in flight.
+    func offlineSummary(for config: ServerConfiguration.Config) -> String? {
+        Self.formatOfflineSummary(fields: offlineIssues.keys.filter { config.requiresOfflineCache(for: $0) })
+    }
+
+    private static func formatOfflineSummary<S: Sequence>(fields: S) -> String?
+    where S.Element == ServerConfiguration.Config.Field {
+        let present = Set(fields)
+        let order: [ServerConfiguration.Config.Field] = [.huggingFaceModel, .draftModel, .loopAdapterPath]
+        let names = order.filter { present.contains($0) }.map(\.offlineSubject)
+        guard let last = names.last else { return nil }
+        let list = names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
+        return "Work offline is on, and the \(list) \(names.count == 1 ? "is" : "are") not downloaded. Turn Work offline off for one start."
+    }
 
     /// Nothing inspected: no file or executable problem is known.
     static let uninspected = SplashDerivedState()
+
+    /// What the engine would fetch that is not downloaded, while it works
+    /// offline. Said only for a build whose offline rules were read
+    /// (`SplashBuild.offlineChecksMatch`): for any other, Splash decides, and
+    /// a new release is never refused on what this app guessed of it.
+    static func offlineIssues(
+        for config: ServerConfiguration.Config,
+        build: SplashBuild
+    ) -> [ServerConfiguration.Config.Field: String] {
+        guard config.offline, build.offlineChecksMatch else { return [:] }
+        var issues: [ServerConfiguration.Config.Field: String] = [:]
+        let cache = config.effectiveModelCacheLocation.path
+        if config.requiresOfflineCache(for: .huggingFaceModel),
+           !ModelCache.holdsModel(
+            config.huggingFaceModel,
+            revision: config.revision,
+            languageOnly: config.languageOnly,
+            in: cache
+           ) {
+            issues[.huggingFaceModel] = offlineMessage(for: .huggingFaceModel)
+        }
+        // A blank draft is the engine's own choice, which is not known here.
+        if config.requiresOfflineCache(for: .draftModel),
+           !ModelCache.holdsDraft(config.draftModel, revision: config.draftRevision, in: cache) {
+            issues[.draftModel] = offlineMessage(for: .draftModel)
+        }
+        if config.requiresOfflineCache(for: .loopAdapterPath),
+           !ModelCache.holdsLoopAdapter(config.loopAdapterPath, in: cache) {
+            issues[.loopAdapterPath] = offlineMessage(for: .loopAdapterPath)
+        }
+        return issues
+    }
 
     /// Read everything `config` names. Blocks; call it off the main thread.
     static func compute(for config: ServerConfiguration.Config) -> SplashDerivedState {
@@ -54,6 +120,8 @@ struct SplashDerivedState: Equatable, Sendable {
                 state.loopAdapterIssue = "Choose a folder that holds \(missing), such as default_t3."
             }
         }
+
+        state.offlineIssues = offlineIssues(for: config, build: state.build)
 
         if PathText.isAbsolute(config.draftModel) {
             let path = PathText.expandingTilde(config.draftModel)
@@ -100,6 +168,33 @@ struct SplashDerivedState: Equatable, Sendable {
 // MARK: - Validation
 
 extension ServerConfiguration.Config {
+    /// The Hugging Face cache folder Splash uses for this configuration.
+    /// `modelCacheDirectory` is only passed to Splash when serving a Hugging Face
+    /// model; for a local model, Splash uses its environment or Hugging Face's
+    /// default cache.
+    var effectiveModelCacheLocation: ModelCache.Location {
+        ModelCache.effectiveLocation(
+            setting: modelSource == .huggingFace ? modelCacheDirectory : "",
+            environmentText: environment
+        )
+    }
+
+    /// Whether `field` currently names a Hugging Face download whose cached
+    /// files `offline` requires.
+    func requiresOfflineCache(for field: Field) -> Bool {
+        switch field {
+        case .huggingFaceModel:
+            return modelSource == .huggingFace && HubModelFiles.parse(huggingFaceModel) != nil
+        case .draftModel:
+            return usesDraftRepository
+                && SplashModel.isRepositoryID(draftModel.trimmingCharacters(in: .whitespacesAndNewlines))
+        case .loopAdapterPath:
+            return SplashOptionValues.isHubLoopAdapter(loopAdapterPath)
+        default:
+            return false
+        }
+    }
+
     /// Identifies the field an error belongs to, so Settings can place a message
     /// next to the control that produced it. A typed enum rather than bare
     /// strings: a mismatch between the validator's key and the row's key would
@@ -172,13 +267,23 @@ extension ServerConfiguration.Config {
             }
         }
         if !loopAdapterPath.isEmpty {
-            if PathText.isAbsolute(loopAdapterPath) {
+            if !derived.leavesModelIdentityToSplash,
+               !ModelFamily.allowsLoopAdapter(self, localIdentity: derived.localModelIdentity) {
+                // Splash refuses it when it loads the model, after downloading
+                // and preparing it.
+                fail(.loopAdapterPath, "A loop adapter runs on a Qwen4-35B-A3B model only. Choose one, or use None.")
+            } else if PathText.isAbsolute(loopAdapterPath) {
                 if let issue = derived.loopAdapterIssue { fail(.loopAdapterPath, issue) }
             } else if !SplashOptionValues.isHubLoopAdapter(loopAdapterPath) {
                 fail(.loopAdapterPath, "Enter an adapter as owner/repo:folder or choose its folder.")
             } else if derived.build.supports("--loop-adapter"), !derived.build.supportsHubLoopAdapter {
                 // An engine without the option at all is told so below.
                 fail(.loopAdapterPath, "This engine takes a loop adapter folder only. Update the engine, or choose the folder.")
+            }
+        }
+        if offline {
+            for (field, message) in derived.offlineIssues where requiresOfflineCache(for: field) {
+                fail(field, message)
             }
         }
         func checkRevision(_ value: String, field: Field) {
@@ -243,7 +348,7 @@ extension ServerConfiguration.Config {
         // The engine takes 1024K from Splash 1.7.6, but a model serves up to
         // its own limit: Qwen4-35B-A3B 1,048,576 tokens, the others 1,010,000.
         let spacingCeiling = SplashOptionValues.maximumContextTokens(for: derived.build)
-        let contextCeiling = derived.leavesModelContextLimitToSplash
+        let contextCeiling = derived.leavesModelIdentityToSplash
             || ModelFamily.isQwen4(self, localIdentity: derived.localModelIdentity)
             ? spacingCeiling : SplashOptionValues.previousMaximumContextTokens
         check(maxContext, .maxContext, "Use auto, or a token count up to \(contextCeiling) such as 100K or 1M.", &errors) {
@@ -423,5 +528,18 @@ extension ServerConfiguration.Config {
         add(.activations, "--activations", when: activations != .standard)
         add(.cachedStates, "--cached-states", when: cachedStates != .standard)
         return options
+    }
+}
+
+
+extension ServerConfiguration.Config.Field {
+    /// What the field names, for a message about its download.
+    var offlineSubject: String {
+        switch self {
+        case .huggingFaceModel: return "model"
+        case .draftModel: return "draft"
+        case .loopAdapterPath: return "loop adapter"
+        default: return "setting"
+        }
     }
 }

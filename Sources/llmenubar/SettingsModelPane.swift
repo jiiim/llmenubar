@@ -31,6 +31,18 @@ extension SettingsView {
                         prompt: "owner/repo:VARIANT",
                         note: "For example unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M. The engine downloads it on the first start, with the draft that matches it.",
                         monospaced: true,
+                        fullWidth: true,
+                        status: {
+                            AnyView(ModelDownloadStatusView(
+                                model: draft.huggingFaceModel,
+                                languageOnly: draft.languageOnly,
+                                setting: draft.modelCacheDirectory,
+                                environmentText: draft.environment,
+                                revision: draft.revision,
+                                token: draft.huggingFaceToken,
+                                offline: draft.offline
+                            ))
+                        },
                         trailing: {
                             AnyView(HStack(spacing: 8) {
                                 ModelSuggestionsMenu(model: $editor.draft.huggingFaceModel, build: derived.build)
@@ -61,6 +73,18 @@ extension SettingsView {
                         prompt: "Chosen by the engine",
                         note: "Enter a DFlash2 draft repository as owner/repo, or choose a draft folder on this Mac.",
                         monospaced: true,
+                        fullWidth: true,
+                        status: {
+                            AnyView(ModelDownloadStatusView(
+                                model: draft.usesDraftRepository ? draft.draftModel : "",
+                                subject: .draft,
+                                setting: draft.modelCacheDirectory,
+                                environmentText: draft.environment,
+                                revision: draft.draftRevision,
+                                token: draft.huggingFaceToken,
+                                offline: draft.offline
+                            ))
+                        },
                         trailing: {
                             AnyView(HStack(spacing: 8) {
                                 Button("Choose Folder…") { choosePath(field: .draft) }
@@ -110,7 +134,8 @@ extension SettingsView {
                         languageOnly: draft.languageOnly,
                         setting: draft.modelCacheDirectory,
                         environmentText: draft.environment, revision: draft.revision,
-                        token: draft.huggingFaceToken
+                        token: draft.huggingFaceToken,
+                        showsOutcome: false
                     )
                     HStack {
                         Button("Choose Folder…") {
@@ -131,20 +156,41 @@ extension SettingsView {
                 }
             }
 
-            Section("Loop adapter") {
-                textRow(
-                    "Adapter",
-                    text: $editor.draft.loopAdapterPath,
-                    field: .loopAdapterPath,
-                    prompt: "None",
-                    note: "A looped Qwen4 adapter, loaded over the model's own weights. Enter owner/repo:folder, such as sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3, for the engine to download it (Splash 1.7.8 or later), or choose its folder on this Mac (1.7.7 or later).",
-                    monospaced: true,
-                    trailing: {
-                        AnyView(Button("Choose Folder…") { choosePath(field: .loopAdapter) })
-                    }
-                )
-                Button("Use None") { editor.draft.loopAdapterPath = ""; requestDerivedRefresh() }
-                    .disabled(draft.loopAdapterPath.isEmpty)
+            // Only a Qwen4-35B-A3B model loops. A model whose family cannot be
+            // told from its name defers to Splash, and an adapter already set
+            // stays in view, with the reason Apply refuses it, so it is never a
+            // hidden part of the command.
+            if ModelFamily.allowsLoopAdapter(draft, localIdentity: derived.localModelIdentity)
+                || !draft.loopAdapterPath.isEmpty {
+                Section("Loop adapter") {
+                    textRow(
+                        "Adapter",
+                        text: $editor.draft.loopAdapterPath,
+                        field: .loopAdapterPath,
+                        prompt: "None",
+                        note: "A looped Qwen4 adapter, loaded over the model's own weights. Pick one from Suggestions, or enter owner/repo:folder, for the engine to download it (Splash 1.7.8 or later), or choose its folder on this Mac (1.7.7 or later).",
+                        monospaced: true,
+                        fullWidth: true,
+                        status: {
+                            AnyView(ModelDownloadStatusView(
+                                model: draft.loopAdapterPath,
+                                subject: .loopAdapter,
+                                setting: draft.modelSource == .huggingFace ? draft.modelCacheDirectory : "",
+                                environmentText: draft.environment,
+                                token: draft.modelSource == .huggingFace ? draft.huggingFaceToken : "",
+                                offline: draft.offline
+                            ))
+                        },
+                        trailing: {
+                            AnyView(HStack(spacing: 8) {
+                                LoopAdapterSuggestionsMenu(adapter: $editor.draft.loopAdapterPath, build: derived.build)
+                                Button("Choose Folder…") { choosePath(field: .loopAdapter) }
+                            })
+                        }
+                    )
+                    Button("Use None") { editor.draft.loopAdapterPath = ""; requestDerivedRefresh() }
+                        .disabled(draft.loopAdapterPath.isEmpty)
+                }
             }
 
             Section("Chat template") {
@@ -168,6 +214,7 @@ extension SettingsView {
                 toggleRow(
                     "Work offline",
                     isOn: $editor.draft.offline,
+                    problem: draft.offline ? derived.offlineSummary(for: draft) : nil,
                     note: "Each start of a Hugging Face model asks Hugging Face, for up to 5 seconds, whether the model or its draft has a newer version, and downloads what changed. On, the engine starts the copy already downloaded and asks nothing, so the model must be downloaded already. Files on this Mac contact Hugging Face only for a loop adapter named as a repository."
                 )
             }
