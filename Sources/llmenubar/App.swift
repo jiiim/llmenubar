@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 AppActivation.windowOpened()
             },
             openAbout: { [weak self] in self?.openAbout() },
+            finishSetup: { [weak self] in self?.presentInitialSetup() },
             requestQuit: { [weak self] in self?.requestQuitFromStatusMenu() }
         )
 
@@ -107,6 +108,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @MainActor
     private func presentInitialSetup() {
+        // The menu item and the launch both come here. A window that is already
+        // open is brought forward, not opened a second time.
+        if let existing = initialSetupWindowController?.window {
+            existing.makeKeyAndOrderFront(nil)
+            AppActivation.windowOpened()
+            return
+        }
         let controller = InitialSetupWindowController {
             [weak self] splashPath, model, modelCacheDirectory, huggingFaceToken in
             guard let self else { return }

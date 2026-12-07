@@ -376,6 +376,15 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertNil(try secrets.read(.apiKey), "no secret is stored when the settings are not")
     }
 
+    func testTheFinishSetupItemShowsWhileSetupIsUnfinishedAndNowhereElse() throws {
+        let configuration = ServerConfiguration(defaults: try makeDefaults(), secrets: MemorySecretStore())
+        XCTAssertTrue(SetupMenu.showsFinishSetup(needsInitialSetup: configuration.needsInitialSetup))
+
+        configuration.completeInitialSetup(splashPath: TestHost.splashPath, model: .huggingFace("a/b:Q4"))
+        XCTAssertFalse(SetupMenu.showsFinishSetup(needsInitialSetup: configuration.needsInitialSetup))
+        XCTAssertEqual(SetupMenu.title, "Finish Setup…")
+    }
+
     func testSetupReportsNothingWhenEverythingWasSaved() throws {
         let configuration = ServerConfiguration(defaults: try makeDefaults(), secrets: MemorySecretStore())
         XCTAssertNil(configuration.completeInitialSetup(

@@ -105,12 +105,21 @@ enum StatusItemPlacement {
     }
 }
 
+/// The menu's way back to setup.
+enum SetupMenu {
+    static let title = "Finish Setup…"
+
+    /// Shown while setup is unfinished and nowhere else.
+    static func showsFinishSetup(needsInitialSetup: Bool) -> Bool { needsInitialSetup }
+}
+
 /// Owns the native NSStatusItem and its menu.
 @MainActor
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let server: ServerManager
     private let openSettings: (ServerSettingsDestination?) -> Void
     private let openAbout: () -> Void
+    private let finishSetup: () -> Void
     private let requestQuit: () -> Void
     private let statusItem: NSStatusItem
     private var cancellables = Set<AnyCancellable>()
@@ -134,6 +143,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusTextItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let lastActivityItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let serverActionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "s")
+    /// The way back to the setup window while setup is unfinished. Closing the
+    /// window leaves setup unfinished, and without this item the app has no
+    /// engine to run and nothing in the menu that says so.
+    private lazy var finishSetupItem: NSMenuItem = {
+        let item = item(SetupMenu.title, action: #selector(showSetup))
+        item.isHidden = true
+        return item
+    }()
     /// Names the model the app is configured to run and opens the Model pane;
     /// switching models happens there, where the file is checked before it is
     /// applied.
@@ -181,11 +198,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         server: ServerManager,
         openSettings: @escaping (ServerSettingsDestination?) -> Void,
         openAbout: @escaping () -> Void,
+        finishSetup: @escaping () -> Void,
         requestQuit: @escaping () -> Void
     ) {
         self.server = server
         self.openSettings = openSettings
         self.openAbout = openAbout
+        self.finishSetup = finishSetup
         self.requestQuit = requestQuit
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         StatusItemPlacement.seedInitialPosition()
@@ -272,6 +291,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         // then the app's own items. This is a menu bar menu, not an app menu:
         // Settings comes first, About is the least needed, and Quit stands
         // alone at the bottom behind a rule so it is not clicked by accident.
+        menu.addItem(finishSetupItem)
         menu.addItem(serverActionItem)
         menu.addItem(item("Open Log in Console", action: #selector(openLog)))
         menu.addItem(modelSeparator)
@@ -484,6 +504,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         copyKeyItem.isEnabled = information.keyIsAvailable
         copyAddressItem.isEnabled = chatPageURL != nil || socketPath != nil
         statusTextItem.title = "Status: \(server.statusText)"
+        finishSetupItem.isHidden = !SetupMenu.showsFinishSetup(needsInitialSetup: server.needsInitialSetup)
         updateLastActivityItem()
         serverActionItem.title = server.status.actionTitle
         // A shutdown already under way has nothing left to toggle.
@@ -626,6 +647,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func showAbout() {
         openAbout()
+    }
+
+    @objc private func showSetup() {
+        finishSetup()
     }
 
     @objc private func quit() {
