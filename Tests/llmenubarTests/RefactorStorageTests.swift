@@ -263,4 +263,9 @@ final class RefactorStorageTests: XCTestCase {
         XCTAssertEqual(HubModelFiles.listingURL(repository: "owner/model", revision: "refs/pr/1")?.absoluteString,
                        "https://huggingface.co/api/models/owner/model/revision/refs%2Fpr%2F1?blobs=true")
     }
+
+    func testTheDownloadedLineSaysReadyOfflineOnlyForTheOfflineCheck() {
+        XCTAssertEqual(ModelStorageOutcomeLine.downloadedText(offline: false), "Downloaded")
+        XCTAssertEqual(ModelStorageOutcomeLine.downloadedText(offline: true), "Ready offline")
+    }
 }
