@@ -97,6 +97,12 @@ struct SplashBuild: Equatable, Sendable {
     /// option stands for the first.
     var supportsUnixSocket: Bool { supports("--reasoning-effort") }
 
+    /// Whether `--loop-adapter` takes `OWNER/REPO:FOLDER`. Release 1.7.8 added
+    /// that and `--strict-thinking` together, and the help's list of options
+    /// does not say what values one takes, so the second option stands for the
+    /// first.
+    var supportsHubLoopAdapter: Bool { supports("--strict-thinking") }
+
     // MARK: Parsing
 
     static func parseIdentity(fromVersionOutput output: String) -> Identity {

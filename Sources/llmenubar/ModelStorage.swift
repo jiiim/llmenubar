@@ -26,6 +26,38 @@ enum HubModelFiles {
 
     private static let ignored: Set<String> = ["md", "gitattributes", "png", "jpg", "jpeg", "gif", "svg", "txt"]
 
+    /// The folder of the n-gram table a repository stores once for all of its
+    /// split GGUFs, as the last part of each (Splash 1.7.8).
+    private static let sharedTables = "ngram/"
+
+    /// The table Splash takes: the Q8_0 one, else the only one.
+    private static func sharedTable(in files: [HubFile]) -> HubFile? {
+        let tables = files.filter { file in
+            file.name.hasPrefix(sharedTables) && file.name.hasSuffix(".gguf")
+                && !file.name.dropFirst(sharedTables.count).contains("/")
+        }
+        let q8 = tables.filter { $0.name.lowercased().hasSuffix("-q8_0.gguf") }
+        if q8.count == 1 { return q8[0] }
+        return tables.count == 1 ? tables[0] : nil
+    }
+
+    /// Whether `files` are parts 1 to N - 1 of a split GGUF of N parts.
+    private static func lacksLastPart(_ files: [HubFile]) -> Bool {
+        var parts: Set<Int> = []
+        var counts: Set<Int> = []
+        for file in files {
+            guard let suffix = file.name.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression)
+            else { return false }
+            let numbers = file.name[suffix].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+            guard numbers.count == 2 else { return false }
+            parts.insert(numbers[0])
+            counts.insert(numbers[1])
+        }
+        guard counts.count == 1, let count = counts.first, count > 1,
+              files.count == count - 1 else { return false }
+        return parts == Set(1..<count)
+    }
+
     /// The files a start fetches. A GGUF variant is the GGUF file or the shards
     /// whose name carries it, plus the vision projector unless the model is
     /// served as text only; a repository with no variant is its weights and
@@ -42,10 +74,13 @@ enum HubModelFiles {
         }
         let escaped = NSRegularExpression.escapedPattern(for: variant.lowercased())
         let pattern = try? NSRegularExpression(pattern: "(^|[-./])\(escaped)([-./]|$)")
-        let weights = files.filter { file in
-            guard isGGUF(file), !isProjector(file) else { return false }
+        var weights = files.filter { file in
+            guard isGGUF(file), !isProjector(file), !file.name.hasPrefix(sharedTables) else { return false }
             let name = file.name.lowercased()
             return pattern?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+        }
+        if lacksLastPart(weights), let table = sharedTable(in: files) {
+            weights.append(table)
         }
         guard !languageOnly else { return weights }
         let projector = files.filter(isProjector).min { ($0.bytes ?? .max) < ($1.bytes ?? .max) }

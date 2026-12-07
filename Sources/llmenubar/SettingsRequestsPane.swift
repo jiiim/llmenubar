@@ -44,6 +44,14 @@ extension SettingsView {
                     prompt: "</think>",
                     note: "A sentence that turns to the answer where a thinking budget runs out."
                 )
+                toggleRow(
+                    "Finish thinking",
+                    isOn: $editor.draft.strictThinking,
+                    note: "A reply cannot end while the model is still thinking. Some models stop mid-thought, which leaves a coding agent a reply of reasoning alone. Thinking tokens bounds how long the thinking then runs. Needs Splash 1.7.8 or later."
+                )
+                if let error = validationErrors[.strictThinking] {
+                    validationLabel(error, for: .strictThinking)
+                }
             }
 
             Section("Limits") {

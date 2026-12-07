@@ -645,6 +645,43 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(config.validationErrors(derived: derived)[.loopAdapterPath])
     }
 
+    func testALoopAdapterOfARepositoryNeedsSplash178() {
+        for text in ["sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2", "owner/repo:folder", "owner/repo:/mlx/"] {
+            XCTAssertTrue(SplashOptionValues.isHubLoopAdapter(text), text)
+        }
+        for text in ["", "owner/repo", "owner/repo:", "owner/repo:/", "owner/repo:../x", "owner/repo:mlx/..",
+                     "repo:folder", "a/b/c:folder", "/tmp/a:b"] {
+            XCTAssertFalse(SplashOptionValues.isHubLoopAdapter(text), text)
+        }
+
+        var config = valid()
+        config.loopAdapterPath = "owner/repo"
+        XCTAssertNotNil(config.validationErrors()[.loopAdapterPath], "a repository without its folder")
+
+        config.loopAdapterPath = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2"
+        XCTAssertNil(config.validationErrors()[.loopAdapterPath], "an engine not inspected")
+        XCTAssertNil(SplashDerivedState.compute(for: config).loopAdapterIssue, "there is no folder to read")
+        var derived = SplashDerivedState()
+        let flags: Set<String> = ["--model", "--port", "--host"]
+        derived.build = SplashBuild(identity: .splash(version: "1.7.6"), serveFlags: flags)
+        XCTAssertTrue(config.validationErrors(derived: derived)[.loopAdapterPath]?.contains("--loop-adapter") == true)
+        derived.build = SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: flags.union(["--loop-adapter"]))
+        XCTAssertTrue(config.validationErrors(derived: derived)[.loopAdapterPath]?.contains("folder only") == true)
+        derived.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: flags.union(["--loop-adapter", "--strict-thinking"]))
+        XCTAssertNil(config.validationErrors(derived: derived)[.loopAdapterPath])
+    }
+
+    func testStrictThinkingNeedsASplashThatTakesIt() {
+        var config = valid()
+        config.strictThinking = true
+        XCTAssertEqual(SettingsPane.containing(.strictThinking), .requests)
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: ["--model", "--port", "--host"])
+        XCTAssertTrue(config.validationErrors(derived: derived)[.strictThinking]?.contains("--strict-thinking") == true)
+        derived.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: ["--model", "--port", "--host", "--strict-thinking"])
+        XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking])
+    }
+
     func testASocketHostIsCheckedAsAPathAndNeedsASplashThatTakesIt() throws {
         // Short, because a socket path holds at most 103 bytes and the
         // temporary directory's own name is longer than that.

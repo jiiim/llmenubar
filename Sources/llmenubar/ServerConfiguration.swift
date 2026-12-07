@@ -142,7 +142,8 @@ final class ServerConfiguration {
         var visionProjectorPath = ""
         /// A DFlash2 draft: a local folder or, for a Hub model, a repository ID.
         var draftModel = ""
-        /// A looped Qwen4 adapter folder: `--loop-adapter`, from Splash 1.7.7.
+        /// A looped Qwen4 adapter: `--loop-adapter`. A local folder, from
+        /// Splash 1.7.7, or `OWNER/REPO:FOLDER`, from 1.7.8.
         var loopAdapterPath = ""
         var revision = ""
         /// The draft repository's branch, tag or commit, for a Hugging Face
@@ -200,6 +201,9 @@ final class ServerConfiguration {
         var reasoningScope: ReasoningScope = .requestsWithoutOne
         var thinkingTokenBudget = ""
         var thinkingEndText = ""
+        /// Keeps a request thinking until its thinking closes:
+        /// `--strict-thinking`, from Splash 1.7.8.
+        var strictThinking = false
         /// A Jinja chat template that replaces the model's own: `--chat-template-file`.
         var chatTemplatePath = ""
 
@@ -649,7 +653,8 @@ extension ServerConfiguration.Config {
         config.visionProjectorPath = path(visionProjectorPath)
         let draft = trimmed(draftModel)
         config.draftModel = PathText.isAbsolute(draft) ? path(draft) : draft
-        config.loopAdapterPath = path(loopAdapterPath)
+        let adapter = trimmed(loopAdapterPath)
+        config.loopAdapterPath = PathText.isAbsolute(adapter) ? path(adapter) : adapter
         config.revision = trimmed(revision)
         config.draftRevision = trimmed(draftRevision)
         config.host = trimmed(host)
@@ -760,6 +765,7 @@ extension ServerConfiguration.Config {
         reasoningScope = c.value(.reasoningScope, d.reasoningScope)
         thinkingTokenBudget = c.value(.thinkingTokenBudget, d.thinkingTokenBudget)
         thinkingEndText = c.value(.thinkingEndText, d.thinkingEndText)
+        strictThinking = c.value(.strictThinking, d.strictThinking)
         chatTemplatePath = c.value(.chatTemplatePath, d.chatTemplatePath)
         maxRequestSize = c.value(.maxRequestSize, d.maxRequestSize)
         maxImagePixels = c.value(.maxImagePixels, d.maxImagePixels)

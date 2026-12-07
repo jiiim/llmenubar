@@ -62,7 +62,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
             return .cache
         case .apiKey, .localModelName, .servedModelNames:
             return .api
-        case .reasoningEffort, .thinkingTokenBudget, .thinkingEndText,
+        case .reasoningEffort, .thinkingTokenBudget, .thinkingEndText, .strictThinking,
              .maxRequestSize, .maxImagePixels, .requestTimeout, .shutdownTimeout, .queueSize, .maxConcurrentRequests, .decodeShare,
              .samplingTemperature, .samplingTopP, .samplingTopK, .samplingMinP,
              .samplingPresencePenalty, .samplingFrequencyPenalty, .samplingRepetitionPenalty:

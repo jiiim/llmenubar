@@ -111,7 +111,7 @@ extension ServerConfiguration.Config {
         case host, port, allowedHosts, allowedOrigins, apiKey, huggingFaceToken
         case maxMemory, maxContext, pleMemory, expertMemory, sparseKVMemory, idleRelease, weights, activations, cachedStates, recalibrateANE
         case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, cacheDirectory
-        case servedModelNames, reasoningEffort, thinkingTokenBudget, thinkingEndText
+        case servedModelNames, reasoningEffort, thinkingTokenBudget, thinkingEndText, strictThinking
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout, queueSize, maxConcurrentRequests, decodeShare
         case samplingTemperature, samplingTopP, samplingTopK, samplingMinP
         case samplingPresencePenalty, samplingFrequencyPenalty, samplingRepetitionPenalty
@@ -172,10 +172,13 @@ extension ServerConfiguration.Config {
             }
         }
         if !loopAdapterPath.isEmpty {
-            if !PathText.isAbsolute(loopAdapterPath) {
-                fail(.loopAdapterPath, "Choose the adapter folder with the Choose button.")
-            } else if let issue = derived.loopAdapterIssue {
-                fail(.loopAdapterPath, issue)
+            if PathText.isAbsolute(loopAdapterPath) {
+                if let issue = derived.loopAdapterIssue { fail(.loopAdapterPath, issue) }
+            } else if !SplashOptionValues.isHubLoopAdapter(loopAdapterPath) {
+                fail(.loopAdapterPath, "Enter an adapter as owner/repo:folder or choose its folder.")
+            } else if derived.build.supports("--loop-adapter"), !derived.build.supportsHubLoopAdapter {
+                // An engine without the option at all is told so below.
+                fail(.loopAdapterPath, "This engine takes a loop adapter folder only. Update the engine, or choose the folder.")
             }
         }
         func checkRevision(_ value: String, field: Field) {
@@ -404,6 +407,7 @@ extension ServerConfiguration.Config {
         add(.chatTemplatePath, "--chat-template-file", when: !chatTemplatePath.isEmpty)
         add(.thinkingTokenBudget, "--thinking-token-budget", when: !thinkingTokenBudget.isEmpty)
         add(.thinkingEndText, "--thinking-end-text", when: !thinkingEndText.isEmpty)
+        add(.strictThinking, "--strict-thinking", when: strictThinking)
         add(.maxImagePixels, "--max-image-pixels", when: !maxImagePixels.isEmpty)
         add(.requestTimeout, "--request-timeout", when: !requestTimeout.isEmpty)
         add(.shutdownTimeout, "--shutdown-timeout", when: !shutdownTimeout.isEmpty)

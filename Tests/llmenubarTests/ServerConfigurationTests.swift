@@ -203,6 +203,19 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8)).loopAdapterPath, "")
     }
 
+    func testTheOptionsOfSplash178AreSavedAndLoaded() throws {
+        var config = ServerConfiguration.Config()
+        config.strictThinking = true
+        config.loopAdapterPath = " owner/repo:mlx/default_t2 "
+        let normalized = config.normalized()
+        XCTAssertEqual(normalized.loopAdapterPath, "owner/repo:mlx/default_t2", "a repository is not made a path")
+        let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(normalized))
+        XCTAssertEqual(decoded, normalized)
+        XCTAssertTrue(decoded.strictThinking)
+        // A configuration saved before 1.7.8 leaves strict thinking off.
+        XCTAssertFalse(try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8)).strictThinking)
+    }
+
     func testATildeThatNamesNoHomeIsNotTakenForADraftFolder() {
         var config = ServerConfiguration.Config()
         config.draftModel = "~owner/draft"

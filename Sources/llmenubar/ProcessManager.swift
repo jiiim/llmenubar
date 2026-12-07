@@ -155,8 +155,9 @@ final class ProcessManager {
                 return failLaunch("vision projector not readable at \(projector)")
             }
         }
-        let adapter = PathText.expandingTilde(configuration.loopAdapterPath)
-        if !adapter.isEmpty {
+        // A repository's adapter has no folder here: Splash downloads it.
+        if PathText.isAbsolute(configuration.loopAdapterPath) {
+            let adapter = PathText.expandingTilde(configuration.loopAdapterPath)
             var adapterIsDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: adapter, isDirectory: &adapterIsDirectory), adapterIsDirectory.boolValue else {
                 return failLaunch("loop adapter folder not found at \(adapter)")

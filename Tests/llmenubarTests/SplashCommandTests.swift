@@ -206,6 +206,19 @@ final class SplashCommandTests: XCTestCase {
         )
     }
 
+    func testTheOptionsOfSplash178ReachTheCommand() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "mlx-community/Qwen4-35B-A3B-4bit"
+        XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--strict-thinking"))
+
+        config.strictThinking = true
+        config.loopAdapterPath = "owner/repo:mlx//default_t2/"
+        let args = SplashCommand.arguments(configuration: config)
+        XCTAssertTrue(args.contains("--strict-thinking"))
+        let at = args.firstIndex(of: "--loop-adapter")
+        XCTAssertEqual(at.map { args[$0 + 1] }, "owner/repo:mlx//default_t2/", "a repository is passed as written")
+    }
+
     func testASocketHostIsGivenToSplashWithItsPathExpanded() {
         var config = ServerConfiguration.Config()
         config.huggingFaceModel = "owner/repo:Q4"

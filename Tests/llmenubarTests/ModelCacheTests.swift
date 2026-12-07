@@ -200,6 +200,22 @@ final class ModelCacheTests: XCTestCase {
         )
     }
 
+    func testASplitGGUFWithoutItsLastPartTakesTheSharedTable() {
+        func names(_ files: [String], _ variant: String) -> [String] {
+            HubModelFiles.needed(from: files.map { HubFile(name: $0, bytes: 1) }, variant: variant, languageOnly: true)
+                .map(\.name)
+        }
+        let q4 = "M-Q4-00001-of-00002.gguf"
+        let q8 = "M-Q8_0-00001-of-00002.gguf"
+        let tables = ["ngram/M-ngram-BF16.gguf", "ngram/M-ngram-Q8_0.gguf"]
+        XCTAssertEqual(names([q4, q8] + tables, "Q4"), [q4, "ngram/M-ngram-Q8_0.gguf"])
+        XCTAssertEqual(names([q4, q8] + tables, "Q8_0"), [q8, "ngram/M-ngram-Q8_0.gguf"], "the table is not a weight of its own")
+        XCTAssertEqual(names([q4, "ngram/M-ngram-BF16.gguf"], "Q4"), [q4, "ngram/M-ngram-BF16.gguf"], "the only table")
+        let whole = [q4, "M-Q4-00002-of-00002.gguf"]
+        XCTAssertEqual(names(whole + tables, "Q4"), whole, "a whole split GGUF takes no table")
+        XCTAssertEqual(names(["M-Q4.gguf"] + tables, "Q4"), ["M-Q4.gguf"])
+    }
+
     func testARepositoryWithNoVariantIsItsWeights() {
         let mlx = [
             HubFile(name: "config.json", bytes: 1_000),

@@ -132,11 +132,16 @@ extension SettingsView {
             }
 
             Section("Loop adapter") {
-                pathRow(
-                    "Adapter folder",
-                    field: .loopAdapter,
-                    errorKey: .loopAdapterPath,
-                    help: "The folder of a looped Qwen4 adapter, such as an MLX default_t3 folder, loaded over the model's own weights. Needs Splash 1.7.7 or later."
+                textRow(
+                    "Adapter",
+                    text: $editor.draft.loopAdapterPath,
+                    field: .loopAdapterPath,
+                    prompt: "None",
+                    note: "A looped Qwen4 adapter, loaded over the model's own weights. Enter owner/repo:folder, such as sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3, for the engine to download it (Splash 1.7.8 or later), or choose its folder on this Mac (1.7.7 or later).",
+                    monospaced: true,
+                    trailing: {
+                        AnyView(Button("Choose Folder…") { choosePath(field: .loopAdapter) })
+                    }
                 )
                 Button("Use None") { editor.draft.loopAdapterPath = ""; requestDerivedRefresh() }
                     .disabled(draft.loopAdapterPath.isEmpty)
@@ -163,7 +168,7 @@ extension SettingsView {
                 toggleRow(
                     "Work offline",
                     isOn: $editor.draft.offline,
-                    note: "Each start of a Hugging Face model asks Hugging Face, for up to 5 seconds, whether the model or its draft has a newer version, and downloads what changed. On, the engine starts the copy already downloaded and asks nothing, so the model must be downloaded already. Files on this Mac never contact Hugging Face."
+                    note: "Each start of a Hugging Face model asks Hugging Face, for up to 5 seconds, whether the model or its draft has a newer version, and downloads what changed. On, the engine starts the copy already downloaded and asks nothing, so the model must be downloaded already. Files on this Mac contact Hugging Face only for a loop adapter named as a repository."
                 )
             }
         }

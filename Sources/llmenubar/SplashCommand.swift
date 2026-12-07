@@ -51,8 +51,9 @@ enum SplashCommand {
         if config.usesDraftRepository {
             valued("--draft-revision", config.draftRevision, into: &args)
         }
-        if !config.loopAdapterPath.isEmpty {
-            args += ["--loop-adapter", PathText.expandingTilde(config.loopAdapterPath)]
+        let adapter = config.loopAdapterPath
+        if !adapter.isEmpty {
+            args += ["--loop-adapter", PathText.isAbsolute(adapter) ? PathText.expandingTilde(adapter) : adapter]
         }
         if config.languageOnly { args.append("--language-only") }
         if config.offline { args.append("--offline") }
@@ -106,6 +107,7 @@ enum SplashCommand {
         }
         valued("--thinking-token-budget", config.thinkingTokenBudget, into: &args)
         valued("--thinking-end-text", config.thinkingEndText, into: &args)
+        if config.strictThinking { args.append("--strict-thinking") }
         if !config.chatTemplatePath.isEmpty {
             args += ["--chat-template-file", PathText.expandingTilde(config.chatTemplatePath)]
         }

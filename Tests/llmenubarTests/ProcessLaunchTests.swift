@@ -301,6 +301,18 @@ final class ProcessLaunchTests: XCTestCase {
         XCTAssertNotNil(manager.launch(configuration: config))
     }
 
+    func testLaunchLooksForNoFolderForARepositorysLoopAdapter() throws {
+        let directory = try makeDirectory("hub-adapter")
+        let splash = try makeScript(in: directory, "exec /bin/sleep 5")
+        var config = configuration(splash: splash, in: directory)
+        config.port = 8_123
+        config.loopAdapterPath = "owner/repo:mlx/default_t3"
+
+        let manager = ProcessManager()
+        defer { if manager.isProcessRunning { manager.terminate() } }
+        XCTAssertNotNil(manager.launch(configuration: config))
+    }
+
     func testLaunchCreatesTheChosenCacheFolderOwnerOnly() throws {
         let directory = try makeDirectory("cache")
         let splash = try makeScript(in: directory, "exec /bin/sleep 5")

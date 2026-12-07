@@ -104,7 +104,7 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         // "model" in passing still opens the pane that can fix it.
         if lowercased.contains("socket") { return .server }
         if lowercased.contains("chat template") || lowercased.contains("loop adapter")
-            || lowercased.contains("--loop-adapter") {
+            || lowercased.contains("--loop-adapter") || lowercased.contains("loop_adapter_mlx") {
             return .model
         }
         if lowercased.contains("--cache-history-spacing") || lowercased.contains("--max-cache-disk")
@@ -124,7 +124,7 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         }
         if lowercased.contains("neural engine") || lowercased.contains("calibrat") { return .memory }
         if lowercased.contains("model") || lowercased.contains("projector")
-            || lowercased.contains("draft") {
+            || lowercased.contains("draft") || lowercased.contains("cannot resolve") {
             return .model
         }
         if lowercased.contains("port") || lowercased.contains("address already in use") {

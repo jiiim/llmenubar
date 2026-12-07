@@ -160,6 +160,9 @@ final class ServerFailureTests: XCTestCase {
             ("splash serve: error: --persistent-cache needs the SSD cache", .cache),
             ("splash serve: error: argument --cache-dir: not a directory", .cache),
             ("the model's weights file cannot be read", .model),
+            ("owner/repo has no mlx/default_t5/loop_adapter_mlx.json", .model),
+            ("cannot resolve owner/repo: HF_HUB_OFFLINE is set; the Hub cache records no commit for the default branch", .model),
+            ("Invalid server configuration: This engine has no --strict-thinking option. Update the engine, or clear this setting.", .requests),
         ]
         for (message, pane) in cases {
             XCTAssertEqual(ServerLaunchFailure(message: message, source: .manual).settingsDestination, pane, message)

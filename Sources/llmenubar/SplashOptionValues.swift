@@ -18,6 +18,15 @@ enum SplashOptionValues {
     static let loopAdapterWeights = "loop_adapter_mlx.safetensors"
     static let loopAdapterFiles = [loopAdapterManifest, loopAdapterWeights]
 
+    /// `OWNER/REPO:FOLDER`, an adapter's folder in a Hugging Face repository,
+    /// which Splash 1.7.8 downloads when it starts.
+    static func isHubLoopAdapter(_ text: String) -> Bool {
+        let parts = text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, SplashModel.isRepositoryID(String(parts[0])) else { return false }
+        let folders = parts[1].split(separator: "/")
+        return !folders.isEmpty && !folders.contains("..")
+    }
+
     /// The words Splash takes for "choose for me" in the options that have it.
     static func isAuto(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespaces).lowercased() == "auto"

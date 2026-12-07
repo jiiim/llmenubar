@@ -57,7 +57,7 @@ Splash has its own desktop app. LLMenuBar is a menu bar app that runs `splash se
 - macOS 26 or later on an Apple silicon Mac.
 - Splash, installed or built separately: the Splash desktop app, the `splash` command installed with `brew install incoai/tap/splash`, or the `splash` executable from a source checkout. See the [Splash project](https://github.com/incoai/splash) for its requirements.
 
-LLMenuBar 0.0.12 is known to work with Splash 1.6.1 through 1.7.7 and may work with newer releases.
+LLMenuBar 0.0.13 is known to work with Splash 1.6.1 through 1.7.8 and may work with newer releases.
 
 ## Install
 
@@ -113,12 +113,12 @@ The first time LLMenuBar opens, it asks for two things before starting anything:
 The Settings window keeps a draft until you press **Apply**; closing it or pressing **Revert** drops the draft. Applying while Splash is running restarts it so the new command takes effect.
 
 - **General**: the `splash` executable or `Splash.app` and its version, general app behavior, whether the Mac may sleep while the engine answers, extra environment variables for the engine, the command preview, and a way to reset all Splash options.
-- **Model**: Hugging Face or local files; a vision projector and draft folder for local files; a loop adapter folder for Qwen4 (Splash 1.7.7 and later); a revision, an access token, and a draft folder or a draft repository with an optional revision for Hugging Face; the Hugging Face download location, with free space and whether the chosen model fits; text-only mode; a chat template of your own; and offline mode.
+- **Model**: Hugging Face or local files; a vision projector and draft folder for local files; a loop adapter for Qwen4, as a folder (Splash 1.7.7 and later) or a Hugging Face repository's folder (1.7.8 and later); a revision, an access token, and a draft folder or a draft repository with an optional revision for Hugging Face; the Hugging Face download location, with free space and whether the chosen model fits; text-only mode; a chat template of your own; and offline mode.
 - **Server**: whether Splash listens on this Mac only, on every network, or on a UNIX socket, the port, extra hostnames and web origins, and the browser chat page.
 - **Memory**: memory and context limits, how long an idle model stays loaded, streaming from the SSD, how 16-bit weights load, KV-cache, recurrent-state, cached-state, and activation precision, and Neural Engine use and recalibration.
 - **SSD Cache**: the cache size, its daily write budget, how far apart it keeps the points of earlier turns, and whether it is kept across restarts.
 - **API**: the OpenAI and Anthropic endpoints to copy, including this Mac's network names when Splash listens on every network, an optional API key (requested in the browser chat sidebar), and the model names clients may request, including local file names.
-- **Requests**: the thinking effort, for requests that set none or for every request, request limits, how long running requests get when the engine stops, how many requests run at once, how the engine schedules them, and sampling defaults for requests that set none.
+- **Requests**: the thinking effort, for requests that set none or for every request, a thinking token limit and the text that ends it, whether a reply may end while the model is still thinking (**Finish thinking**, Splash 1.7.8 and later), request limits, how long running requests get when the engine stops, how many requests run at once, how the engine schedules them, and sampling defaults for requests that set none.
 - **Diagnostics**: where the log is kept and how large it may grow, and a switch to make the engine record a crash trace.
 
 <p align="center">
@@ -129,7 +129,17 @@ The Settings window keeps a draft until you press **Apply**; closing it or press
 
 A looped Qwen4 adapter makes Qwen4-35B-A3B run its middle layers two or three times for each token. The adapter is a folder of about 24 MB that Splash loads over the model's own weights, so no second model is downloaded. It needs Splash 1.7.7 or later, and it works with every quantization of Qwen4-35B-A3B. Splash refuses it on any other model.
 
-**Get an adapter.** Download one folder of the [Looped-Qwen4-35B-A3B](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) repository with the Hugging Face command-line tool:
+The [Looped-Qwen4-35B-A3B](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B) repository has `mlx/default_t3`, which makes three passes, and `mlx/default_t2`, which makes two and generates faster. The other folders belong to other engines.
+
+**With Splash 1.7.8 or later**, name the adapter and Splash downloads it:
+
+1. In **Settings → Model**, choose a Qwen4-35B-A3B model, such as `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` from **Suggestions**.
+2. Under **Loop adapter**, enter `sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t3`.
+3. Press **Apply** (or **Apply & Restart**). Splash starts with `--loop-adapter`, which the command preview in **General** shows.
+
+With **Work offline** on, the adapter must already be in your Hugging Face cache.
+
+**With Splash 1.7.7**, download the adapter yourself and choose its folder. Download one folder of the repository with the Hugging Face command-line tool:
 
 ```sh
 hf download sliderforthewin/Looped-Qwen4-35B-A3B --include "mlx/default_t3/*"
@@ -137,9 +147,7 @@ hf download sliderforthewin/Looped-Qwen4-35B-A3B --include "mlx/default_t3/*"
 
 It saves into your Hugging Face cache, `~/.cache/huggingface/hub` unless you have moved it, and prints the folder it used.
 
-The repository has `mlx/default_t3`, which makes three passes, and `mlx/default_t2`, which makes two and generates faster. The other folders belong to other engines. You can also download each folder's two files, `loop_adapter_mlx.json` and `loop_adapter_mlx.safetensors`, from the repository's Files page.
-
-**Use it.**
+You can also download each folder's two files, `loop_adapter_mlx.json` and `loop_adapter_mlx.safetensors`, from the repository's Files page. Then:
 
 1. In **Settings → Model**, choose a Qwen4-35B-A3B model, such as `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` from **Suggestions**.
 2. Under **Loop adapter**, press **Choose Folder…**. The chooser opens in your Hugging Face cache. Open `models--sliderforthewin--Looped-Qwen4-35B-A3B`, then `snapshots`, the one folder inside it, `mlx`, and `default_t3`, and press **Open**.
@@ -147,7 +155,7 @@ The repository has `mlx/default_t3`, which makes three passes, and `mlx/default_
 
 **Use None** removes the adapter. Each pass costs speed: on one M4 Max with `UD-Q4_K_M`, a 300-token reply decoded at roughly 240 tokens per second without an adapter, 175 with `default_t2`, and 150 with `default_t3`. The adapter's author reports better scores on coding and math benchmarks; see the [model card](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B).
 
-Switching to another model clears the adapter, and switching back restores it. Settings refuses a folder that lacks either file, and an engine older than 1.7.7 is told to update.
+Switching to another model clears the adapter, and switching back restores it. Settings refuses a folder that lacks either file. An engine older than 1.7.7 is told to update, and so is a 1.7.7 engine given a repository.
 
 ## Uninstall
 
