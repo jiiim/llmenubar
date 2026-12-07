@@ -92,8 +92,9 @@ struct SettingsDerivedInputs: Equatable, Hashable {
     let offlineModel: String
     let offlineRevision: String
     let offlineDraftRevision: String
-    /// Where the Hugging Face cache is, which offline checks look in.
+    /// Where the Hugging Face cache and Splash's prepared models are, which offline checks look in.
     let cachePath: String
+    let offlineSplashModelsPath: String
 
     init(_ config: ServerConfiguration.Config) {
         splashPath = config.splashPath
@@ -109,6 +110,9 @@ struct SettingsDerivedInputs: Equatable, Hashable {
         offlineRevision = config.offline && config.modelSource == .huggingFace ? config.revision : ""
         offlineDraftRevision = config.offline && config.usesDraftRepository ? config.draftRevision : ""
         cachePath = config.effectiveModelCacheLocation.path
+        offlineSplashModelsPath = config.offline && config.modelSource == .huggingFace
+            ? (SplashInstallation.modelsDirectory(splashPath: config.splashPath, environmentText: config.environment) ?? "")
+            : ""
     }
 }
 

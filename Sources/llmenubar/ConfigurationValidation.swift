@@ -73,7 +73,9 @@ struct SplashDerivedState: Equatable, Sendable {
         guard config.offline, build.offlineChecksMatch else { return [:] }
         var issues: [ServerConfiguration.Config.Field: String] = [:]
         let cache = config.effectiveModelCacheLocation.path
+        let installed = SplashInstallation.selection(for: config)?.hasVerifiedAssembly() == true
         if config.requiresOfflineCache(for: .huggingFaceModel),
+           !installed,
            !ModelCache.holdsModel(
             config.huggingFaceModel,
             revision: config.revision,
@@ -84,6 +86,7 @@ struct SplashDerivedState: Equatable, Sendable {
         }
         // A blank draft is the engine's own choice, which is not known here.
         if config.requiresOfflineCache(for: .draftModel),
+           !installed,
            !ModelCache.holdsDraft(config.draftModel, revision: config.draftRevision, in: cache) {
             issues[.draftModel] = offlineMessage(for: .draftModel)
         }

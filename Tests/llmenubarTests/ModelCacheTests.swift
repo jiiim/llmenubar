@@ -291,6 +291,87 @@ final class ModelCacheTests: XCTestCase {
         XCTAssertEqual(HubModelFiles.needed(from: folderOnly, variant: nil, languageOnly: true), [])
     }
 
+    func testSplashInstallationSelectionLinksMatchSplash178() throws {
+        // Vectors verified against Splash 1.7.8 `install/models.py --models /private/tmp/m ... link`.
+        XCTAssertEqual(
+            SplashInstallation.selectionLink(
+                modelsDirectory: "/private/tmp/m",
+                model: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+            ),
+            "/private/tmp/m/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        )
+        XCTAssertEqual(
+            SplashInstallation.selectionLink(
+                modelsDirectory: "/private/tmp/m",
+                model: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
+                languageOnly: true
+            ),
+            "/private/tmp/m/.selections/8d3dc581446cdc54ce944f96576c817bbbc2c87e47f12e2b9d84ac785ea2f4bb"
+        )
+        XCTAssertEqual(
+            SplashInstallation.selectionLink(
+                modelsDirectory: "/private/tmp/m",
+                model: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
+                revision: "v2",
+                draftModel: "RadixArk/Qwen4-35B-A3B-Dflash2"
+            ),
+            "/private/tmp/m/.selections/2ef1e96f4d2001edec567d98b405b2d1352bfc9fea78b46296a5381c06ad2762"
+        )
+        XCTAssertEqual(
+            SplashInstallation.selectionLink(
+                modelsDirectory: "/private/tmp/m",
+                model: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
+                draftModel: "RadixArk/Qwen4-35B-A3B-Dflash2",
+                draftRevision: "rev1"
+            ),
+            "/private/tmp/m/.selections/fb428a47551525a63ebb42a160909c977eed7bf523fec2e4efa8af14025654cc"
+        )
+
+        // Models directory follows SPLASH_DATA_DIR, source checkout, else Application Support.
+        XCTAssertEqual(
+            SplashInstallation.modelsDirectory(
+                splashPath: "/opt/homebrew/bin/splash",
+                environmentText: "SPLASH_DATA_DIR=~/custom-splash",
+                process: [:],
+                home: home
+            ),
+            "/Users/test/custom-splash/models"
+        )
+        XCTAssertNil(
+            SplashInstallation.modelsDirectory(
+                splashPath: "/opt/homebrew/bin/splash",
+                environmentText: "SPLASH_DATA_DIR=relative/dir",
+                process: [:],
+                home: home
+            )
+        )
+        XCTAssertEqual(
+            SplashInstallation.modelsDirectory(
+                splashPath: "/Applications/Splash.app",
+                environmentText: "",
+                process: [:],
+                home: home
+            ),
+            "/Users/test/Library/Application Support/Splash/models"
+        )
+
+        let checkout = try makeDirectory()
+        try FileManager.default.createDirectory(at: checkout.appendingPathComponent("install"), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: checkout.appendingPathComponent("install/launcher.py").path, contents: Data())
+        let splashScript = checkout.appendingPathComponent("splash")
+        FileManager.default.createFile(atPath: splashScript.path, contents: Data())
+        let resolvedCheckout = checkout.resolvingSymlinksInPath()
+        XCTAssertEqual(
+            SplashInstallation.modelsDirectory(splashPath: splashScript.path, environmentText: "", process: [:], home: home),
+            resolvedCheckout.appendingPathComponent("install/models").path
+        )
+        FileManager.default.createFile(atPath: checkout.appendingPathComponent("release.json").path, contents: Data())
+        XCTAssertEqual(
+            SplashInstallation.modelsDirectory(splashPath: splashScript.path, environmentText: "", process: [:], home: home),
+            "/Users/test/Library/Application Support/Splash/models"
+        )
+    }
+
     func testOfflineCacheFallbackMatchesSplashForDefaultBranchVariantsOnly() throws {
         let cache = try makeDirectory()
         let commitA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

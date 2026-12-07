@@ -919,6 +919,81 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(SplashDerivedState.offlineIssues(for: local, build: readBuild)[.loopAdapterPath])
     }
 
+    func testInstalledSplashAssemblySatisfiesOfflineChecksWhenDownloadLocationChanges() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("splash-installed-\(UUID().uuidString)")
+        let oldCache = root.appendingPathComponent("old-cache")
+        let emptyCache = root.appendingPathComponent("empty-cache")
+        let splashData = root.appendingPathComponent("splash-data")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try FileManager.default.createDirectory(at: emptyCache, withIntermediateDirectories: true)
+
+        // Place source files in the previous cache (including a Hub-style symlink to a blob).
+        let blobs = oldCache.appendingPathComponent("models--o--qwen4-GGUF/blobs")
+        let snap = oldCache.appendingPathComponent("models--o--qwen4-GGUF/snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        try FileManager.default.createDirectory(at: blobs, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: snap, withIntermediateDirectories: true)
+        let blobFile = blobs.appendingPathComponent("blob123")
+        let payload = Data("gguf-bytes".utf8)
+        try payload.write(to: blobFile)
+        let snapFile = snap.appendingPathComponent("model-Q4.gguf")
+        try FileManager.default.createSymbolicLink(atPath: snapFile.path, withDestinationPath: "../../blobs/blob123")
+
+        // Build a verified Splash assembly under SPLASH_DATA_DIR/models for model + explicit draft.
+        let modelsDir = splashData.appendingPathComponent("models")
+        let linkPath = try XCTUnwrap(SplashInstallation.selectionLink(
+            modelsDirectory: modelsDir.path,
+            model: "o/qwen4-GGUF:Q4",
+            draftModel: "o/draft"
+        ))
+        let assembly = modelsDir.appendingPathComponent(".resolved/assembly1")
+        try FileManager.default.createDirectory(at: assembly.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: assembly.appendingPathComponent("target/model-Q4.gguf").path,
+            withDestinationPath: snapFile.path
+        )
+        let manifest: [String: Any] = [
+            "version": 1,
+            "model": "o/qwen4-GGUF:Q4",
+            "family": "Qwen4-35B-A3B",
+            "target_format": "gguf",
+            "vision_format": "none",
+            "sources": [
+                "target": ["repo": "o/qwen4-GGUF", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+                "draft": ["repo": "o/draft", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+            ],
+            "files": [
+                "target/model-Q4.gguf": [
+                    "path": snapFile.path,
+                    "bytes": payload.count,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: assembly.appendingPathComponent("model.json"))
+        let linkURL = URL(fileURLWithPath: linkPath)
+        try FileManager.default.createDirectory(at: linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: linkURL.path, withDestinationPath: assembly.path)
+
+        var config = valid()
+        config.huggingFaceModel = "o/qwen4-GGUF:Q4"
+        config.draftModel = "o/draft"
+        config.loopAdapterPath = "o/adapter:mlx/default_t3"
+        config.modelCacheDirectory = emptyCache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        config.offline = true
+
+        let issues = SplashDerivedState.offlineIssues(for: config, build: readBuild)
+        XCTAssertNil(issues[.huggingFaceModel], "installed assembly works offline despite empty HF_HUB_CACHE")
+        XCTAssertNil(issues[.draftModel], "installed assembly includes its draft")
+        XCTAssertNotNil(issues[.loopAdapterPath], "Hub loop adapter still resolves from active HF_HUB_CACHE")
+
+        // Removing the underlying blob invalidates the assembly.
+        try FileManager.default.removeItem(at: blobFile)
+        let brokenIssues = SplashDerivedState.offlineIssues(for: config, build: readBuild)
+        XCTAssertNotNil(brokenIssues[.huggingFaceModel])
+        XCTAssertNotNil(brokenIssues[.draftModel])
+    }
+
     func testOfflineRefusalsStaySilentForASplashWhoseRulesWereNotRead() {
         var config = valid()
         config.huggingFaceModel = "o/m-GGUF:Q4"

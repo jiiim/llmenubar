@@ -40,7 +40,8 @@ extension SettingsView {
                                 environmentText: draft.environment,
                                 revision: draft.revision,
                                 token: draft.huggingFaceToken,
-                                offline: draft.offline
+                                offline: draft.offline,
+                                installedSelection: SplashInstallation.selection(for: draft)
                             ))
                         },
                         trailing: {
@@ -82,7 +83,8 @@ extension SettingsView {
                                 environmentText: draft.environment,
                                 revision: draft.draftRevision,
                                 token: draft.huggingFaceToken,
-                                offline: draft.offline
+                                offline: draft.offline,
+                                installedSelection: SplashInstallation.selection(for: draft)
                             ))
                         },
                         trailing: {

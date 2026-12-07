@@ -174,6 +174,7 @@ struct ModelDownloadStatusView: View {
     var revision: String = ""
     var token: String = ""
     var offline = false
+    var installedSelection: SplashInstallation.Selection? = nil
 
     @State private var result: ModelStorageResult?
 
@@ -181,7 +182,8 @@ struct ModelDownloadStatusView: View {
         ModelStorageCheck(
             model: model, languageOnly: languageOnly,
             location: ModelCache.effectiveLocation(setting: setting, environmentText: environmentText),
-            revision: revision, authenticated: !token.isEmpty, offline: offline
+            revision: revision, authenticated: !token.isEmpty, offline: offline,
+            installedSelection: offline ? installedSelection : nil
         )
     }
 
@@ -213,6 +215,7 @@ struct ModelDownloadStatusView: View {
                 let model = model
                 let revision = revision
                 let languageOnly = languageOnly
+                let installedSelection = check.installedSelection
                 let location = check.location
                 report = await Task.detached(priority: .utility) {
                     let free = ModelCache.freeBytes(at: location.path)
@@ -221,9 +224,11 @@ struct ModelDownloadStatusView: View {
                     case .loopAdapter:
                         present = ModelCache.holdsLoopAdapter(model, in: location.path)
                     case .draft:
-                        present = ModelCache.holdsDraft(model, revision: revision, in: location.path)
+                        present = installedSelection?.hasVerifiedAssembly() == true
+                            || ModelCache.holdsDraft(model, revision: revision, in: location.path)
                     case .model:
-                        present = ModelCache.holdsModel(
+                        present = installedSelection?.hasVerifiedAssembly() == true
+                            || ModelCache.holdsModel(
                                 model,
                                 revision: revision,
                                 languageOnly: languageOnly,
