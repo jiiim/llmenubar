@@ -29,7 +29,11 @@ final class EnvironmentAndPlacementTests: XCTestCase {
     func testTheFirstBadLineIsNamed() {
         XCTAssertEqual(EnvironmentText.firstError(in: "A=1\nnope\nalso nope"), "“nope” is not NAME=VALUE.")
         XCTAssertTrue(EnvironmentText.firstError(in: "9X=1")?.contains("9X") == true)
-        XCTAssertTrue(EnvironmentText.firstError(in: "SPLASH_API_KEY=x")?.contains("API key") == true)
+        XCTAssertEqual(
+            EnvironmentText.firstError(in: "SPLASH_API_KEY=x"),
+            "Set the key in the API key field on the API pane.",
+            "the field is on the API pane, and the message says so"
+        )
         XCTAssertEqual(EnvironmentText.parse("good=1\nbad line"), [.init(name: "good", value: "1")])
     }
 

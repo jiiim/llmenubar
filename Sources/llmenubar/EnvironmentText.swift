@@ -77,7 +77,7 @@ enum EnvironmentText {
             return .failure(LineError(message: "“\(name)” is not a variable name: use letters, digits and underscores."))
         }
         guard name != reservedName else {
-            return .failure(LineError(message: "Set the key in the API key field on the Server pane."))
+            return .failure(LineError(message: "Set the key in the API key field on the \(SettingsPane.api.title) pane."))
         }
         return .success(Assignment(name: name, value: value))
     }
