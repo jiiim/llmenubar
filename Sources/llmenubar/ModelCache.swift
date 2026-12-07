@@ -145,6 +145,24 @@ enum ModelCache {
         return revisions.contains { FileManager.default.fileExists(atPath: "\(snapshots)/\($0)/\(file)") }
     }
 
+    /// Whether the cache already holds `file` of `repository`: its blob, by the
+    /// name the Hub gives it, with the size the Hub gives it, or else the file
+    /// at the revision named. The same bytes stay in one blob when a repository
+    /// moves to a new revision that does not change them, and Splash reuses
+    /// that blob rather than fetching it again; a new revision's folder says
+    /// nothing of whether the bytes are here.
+    static func holds(_ file: HubFile, of repository: String, in cache: String, commit: String? = nil) -> Bool {
+        if let hash = file.hash, !hash.isEmpty, hash.allSatisfy({ $0.isHexDigit }) {
+            let blob = "\(cache)/\(repositoryFolder(repository))/blobs/\(hash)"
+            var status = stat()
+            if stat(blob, &status) == 0, (status.st_mode & S_IFMT) == S_IFREG,
+               file.bytes.map({ Int64(status.st_size) == $0 }) ?? true {
+                return true
+            }
+        }
+        return holds(file.name, of: repository, in: cache, commit: commit)
+    }
+
     private static func isSafeRelativePath(_ path: String) -> Bool {
         guard !path.isEmpty, !path.hasPrefix("/"), !path.hasSuffix("/"),
               !path.contains("\\"),

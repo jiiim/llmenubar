@@ -8,6 +8,10 @@ struct HubFile: Equatable, Sendable {
     let name: String
     /// Nil when the Hub did not give a size; that is not zero bytes.
     let bytes: Int64?
+    /// What the Hugging Face cache names the file's blob: the SHA-256 of a
+    /// large file, or the Git blob ID of a small one. The same bytes keep
+    /// the name across revisions. Nil when the Hub did not give one.
+    var hash: String? = nil
 }
 
 /// Which of a repository's files Splash fetches for a model, so the space it
@@ -292,13 +296,18 @@ enum HubModelFiles {
     static func decode(_ data: Data) -> [HubFile]? {
         struct Listing: Decodable {
             struct Sibling: Decodable {
+                struct LFS: Decodable { let sha256: String? }
                 let rfilename: String
                 let size: Int64?
+                let blobId: String?
+                let lfs: LFS?
             }
             let siblings: [Sibling]?
         }
         guard let siblings = (try? JSONDecoder().decode(Listing.self, from: data))?.siblings else { return nil }
-        return siblings.map { HubFile(name: $0.rfilename, bytes: $0.size) }
+        return siblings.map {
+            HubFile(name: $0.rfilename, bytes: $0.size, hash: ($0.lfs?.sha256 ?? $0.blobId)?.lowercased())
+        }
     }
 
     private static let session: URLSession = {
@@ -388,10 +397,10 @@ struct ModelStorageReport: Equatable, Sendable {
         // Splash chooses among a repository's root GGUF projectors by content,
         // so any root GGUF projector already in the cache means vision is there.
         let rootProjectors = Set(HubModelFiles.rootProjectors(in: files.map(\.name)))
-        let hasProjector = rootProjectors.contains { ModelCache.holds($0, of: parsed.repository, in: location.path, commit: commit) }
+        let hasProjector = files.contains { rootProjectors.contains($0.name) && ModelCache.holds($0, of: parsed.repository, in: location.path, commit: commit) }
         let missing = needed.filter { file in
             if rootProjectors.contains(file.name), hasProjector { return false }
-            return !ModelCache.holds(file.name, of: parsed.repository, in: location.path, commit: commit)
+            return !ModelCache.holds(file, of: parsed.repository, in: location.path, commit: commit)
         }
         return report(missing: missing, location: location, freeBytes: free)
     }
@@ -468,7 +477,7 @@ struct ModelStorageReport: Equatable, Sendable {
         }
         guard let needed = neededDraftFiles(from: files) else { return unknown }
         let missing = needed.filter {
-            !ModelCache.holds($0.name, of: trimmed, in: location.path, commit: commit)
+            !ModelCache.holds($0, of: trimmed, in: location.path, commit: commit)
         }
         return report(missing: missing, location: location, freeBytes: free)
     }
@@ -499,7 +508,7 @@ struct ModelStorageReport: Equatable, Sendable {
         let needed = files.filter { names.contains($0.name) }
         guard needed.count == names.count else { return unknown }
         let missing = needed.filter {
-            !ModelCache.holds($0.name, of: parsed.repository, in: location.path, commit: commit)
+            !ModelCache.holds($0, of: parsed.repository, in: location.path, commit: commit)
         }
         return report(missing: missing, location: location, freeBytes: free)
     }

@@ -736,7 +736,64 @@ final class ModelCacheTests: XCTestCase {
             HubModelFiles.decode(Data(json.utf8)),
             [HubFile(name: "a.gguf", bytes: 12), HubFile(name: "b.md", bytes: nil)]
         )
+        // The name the cache gives a file's blob: a large file's SHA-256, else the Git blob ID.
+        let hashed = #"{"siblings":[{"rfilename":"w.safetensors","size":9,"blobId":"AAAA","lfs":{"sha256":"BBBB","size":9,"pointerSize":134}},{"rfilename":"c.json","size":3,"blobId":"CCCC"}]}"#
+        XCTAssertEqual(
+            HubModelFiles.decode(Data(hashed.utf8)),
+            [HubFile(name: "w.safetensors", bytes: 9, hash: "bbbb"), HubFile(name: "c.json", bytes: 3, hash: "cccc")]
+        )
         XCTAssertNil(HubModelFiles.decode(Data("{}".utf8)))
+    }
+
+    func testAFileIsHeldByItsBlobWhenTheRepositoryMovedToANewRevision() async throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-blob-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let repository = cache.appendingPathComponent("models--o--r")
+        let blobs = repository.appendingPathComponent("blobs")
+        let oldRevision = String(repeating: "a", count: 40), newRevision = String(repeating: "b", count: 40)
+        try FileManager.default.createDirectory(at: blobs, withIntermediateDirectories: true)
+        let weightsHash = String(repeating: "1", count: 64), configHash = String(repeating: "2", count: 40)
+        try Data(count: 24).write(to: blobs.appendingPathComponent(weightsHash))
+        try Data(count: 7).write(to: blobs.appendingPathComponent(configHash))
+        // Only the earlier revision's folder holds the links.
+        let folder = repository.appendingPathComponent("snapshots/\(oldRevision)/mlx/t3")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("w.safetensors"), withDestinationURL: blobs.appendingPathComponent(weightsHash))
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("c.json"), withDestinationURL: blobs.appendingPathComponent(configHash))
+
+        let weights = HubFile(name: "mlx/t3/w.safetensors", bytes: 24, hash: weightsHash)
+        let config = HubFile(name: "mlx/t3/c.json", bytes: 7, hash: configHash)
+        XCTAssertFalse(ModelCache.holds(weights.name, of: "o/r", in: cache.path, commit: newRevision), "the folder alone says no")
+        XCTAssertTrue(ModelCache.holds(weights, of: "o/r", in: cache.path, commit: newRevision), "the blob is here")
+        XCTAssertTrue(ModelCache.holds(config, of: "o/r", in: cache.path, commit: newRevision))
+        // Bytes of another size, or no blob, are not the file.
+        XCTAssertFalse(ModelCache.holds(HubFile(name: weights.name, bytes: 25, hash: weightsHash), of: "o/r", in: cache.path, commit: newRevision))
+        XCTAssertFalse(ModelCache.holds(HubFile(name: weights.name, bytes: 24, hash: String(repeating: "3", count: 64)), of: "o/r", in: cache.path, commit: newRevision))
+        // A file the Hub gave no hash for is looked for at the revision, as before.
+        XCTAssertFalse(ModelCache.holds(HubFile(name: weights.name, bytes: 24), of: "o/r", in: cache.path, commit: newRevision))
+        XCTAssertTrue(ModelCache.holds(HubFile(name: weights.name, bytes: 24), of: "o/r", in: cache.path, commit: oldRevision))
+        // A name that is not a hash is never read as a path.
+        XCTAssertFalse(ModelCache.holds(HubFile(name: "x", bytes: nil, hash: "../blobs/\(weightsHash)"), of: "o/r", in: cache.path, commit: newRevision))
+
+        // The adapter's status after the repository moved on: nothing to fetch.
+        let place = ModelCache.Location(path: cache.path, source: .llmenubar)
+        let listing = [
+            HubFile(name: "mlx/t3/loop_adapter_mlx.safetensors", bytes: 24, hash: weightsHash),
+            HubFile(name: "mlx/t3/loop_adapter_mlx.json", bytes: 7, hash: configHash),
+        ]
+        let adapter = await ModelStorageReport.assessLoopAdapter(
+            "o/r:mlx/t3", location: place, listing: listing, resolvedCommit: newRevision)
+        XCTAssertEqual(adapter.outcome, .alreadyDownloaded)
+        // And a file whose bytes did change is still to fetch.
+        let changed = [
+            HubFile(name: "mlx/t3/loop_adapter_mlx.safetensors", bytes: 24, hash: String(repeating: "4", count: 64)),
+            HubFile(name: "mlx/t3/loop_adapter_mlx.json", bytes: 7, hash: configHash),
+        ]
+        let fresh = await ModelStorageReport.assessLoopAdapter(
+            "o/r:mlx/t3", location: place, listing: changed, resolvedCommit: newRevision)
+        XCTAssertEqual(fresh.outcome, .fits(bytes: 24))
     }
 
     func testModelIDsAreSplit() {
