@@ -30,6 +30,11 @@ struct SecretStoreError: Error, LocalizedError, Equatable {
     }
 }
 
+/// A keychain item exists and its data is not text.
+struct SecretDecodingError: Error, LocalizedError, Equatable {
+    var errorDescription: String? { "the stored value is not readable text" }
+}
+
 enum SecretStores {
     /// The store the app uses. A test process gets memory, so a test run never
     /// touches the keychain of whoever runs it.
@@ -71,7 +76,15 @@ final class KeychainSecretStore: SecretStore {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw SecretStoreError(status: status) }
         guard let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        return try Self.decode(data)
+    }
+
+    /// The text of a stored value. An item whose bytes are not UTF-8 is not an
+    /// empty secret: reading it as one would let the next save replace it, so
+    /// it is an error, and the app treats the secret as unreadable.
+    static func decode(_ data: Data) throws -> String {
+        guard let text = String(data: data, encoding: .utf8) else { throw SecretDecodingError() }
+        return text
     }
 
     func write(_ value: String, for secret: Secret) throws {

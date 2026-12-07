@@ -383,3 +383,36 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(ServerConfiguration.CachedStates.exact.title(engineHasOption: false), "Exact")
     }
 }
+
+/// A store whose one item is there and cannot be read as text.
+private final class UndecodableSecretStore: SecretStore {
+    private(set) var writes: [(String, Secret)] = []
+    func read(_ secret: Secret) throws -> String? { throw SecretDecodingError() }
+    func write(_ value: String, for secret: Secret) throws { writes.append((value, secret)) }
+}
+
+final class SecretDecodingTests: XCTestCase {
+    func testAnItemThatCannotBeDecodedIsNotWipedByASaveOfAnEmptyField() throws {
+        let suite = "llmenubar-secret-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        ServerConfiguration(defaults: defaults, secrets: MemorySecretStore()).completeInitialSetup(
+            splashPath: TestHost.splashPath, model: .huggingFace("a/b:Q4")
+        )
+        let store = UndecodableSecretStore()
+        let configuration = ServerConfiguration(defaults: defaults, secrets: store)
+        XCTAssertNil(configuration.save())
+        XCTAssertTrue(store.writes.isEmpty, "an empty field must not replace an item that could not be read")
+    }
+
+    func testTextIsDecoded() throws {
+        XCTAssertEqual(try KeychainSecretStore.decode(Data("hf_token".utf8)), "hf_token")
+        XCTAssertEqual(try KeychainSecretStore.decode(Data()), "", "an empty value is text")
+    }
+
+    func testDataThatIsNotUTF8IsAnErrorNotAnEmptySecret() {
+        XCTAssertThrowsError(try KeychainSecretStore.decode(Data([0xFF, 0xFE, 0x80]))) {
+            XCTAssertEqual($0 as? SecretDecodingError, SecretDecodingError())
+        }
+    }
+}
