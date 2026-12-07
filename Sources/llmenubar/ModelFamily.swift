@@ -42,6 +42,81 @@ enum ModelFamily {
         return !isKnownNonQwen4Name(name)
     }
 
+    /// Whether a GGUF model with `architecture` (from `general.architecture` in
+    /// its GGUF header) requires a vision projector when not serving text only.
+    /// Splash 1.7.8's Qwen families (`qwen35`, `qwen35moe`, `qwen4exp`) require
+    /// one; Flint has no vision tower and Inkling falls back to text.
+    static func ggufArchitectureRequiresVisionProjector(_ architecture: String) -> Bool {
+        switch architecture {
+        case "qwen35", "qwen35moe", "qwen4exp": return true
+        default: return false
+        }
+    }
+
+    /// Fallback when a GGUF header cannot be read: whether a Hugging Face
+    /// repository name clearly identifies a Splash vision-required family
+    /// (Qwen3.x, Qwen4 / Qwen4Exp, Ornith). Flint, Inkling, and unknown names
+    /// return false so text-only or fallback models are never refused.
+    static func requiresVisionProjector(huggingFaceModel model: String) -> Bool {
+        guard let name = key(huggingFaceModel: model)?.split(separator: "/").last.map(String.init) else { return false }
+        return name.contains("qwen3")
+            || name.contains("qwen4")
+            || name.range(of: #"(?:^|[^a-z0-9])ornith(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
+    }
+
+    /// What Splash 1.7.8 requires of an MLX checkpoint's vision tower when
+    /// `--language-only` is off (`install/families.py` + `install/upstream.py`):
+    /// - `required`: Qwen families (`vision=True, text_fallback=False`) require
+    ///   both vision shards and an image processor configuration.
+    /// - `optional`: Flint (`vision=False`) and Inkling (`text_fallback=True`)
+    ///   serve text even when vision shards or processor files are absent.
+    /// - `unknown`: neither `config.json` nor the repository name identifies a
+    ///   known Splash family.
+    enum MLXVisionRequirement: Equatable, Sendable {
+        case required
+        case optional
+        case unknown
+    }
+
+    static func mlxVisionRequirement(configAtPath path: String, huggingFaceModel model: String) -> MLXVisionRequirement {
+        if let data = FileManager.default.contents(atPath: path),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let textType: String?
+            if let textConfig = json["text_config"] as? [String: Any],
+               let type = textConfig["model_type"] as? String {
+                textType = type
+            } else if let type = json["model_type"] as? String {
+                textType = type
+            } else {
+                textType = nil
+            }
+            if let textType {
+                switch textType {
+                case "qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text",
+                     "qwen4_exp", "qwen4_exp_text", "qwen4_moe", "qwen4_moe_text":
+                    return .required
+                case "flint", "inkling2_loop", "inkling2_loop_text":
+                    return .optional
+                default:
+                    break
+                }
+            }
+        }
+        guard let name = key(huggingFaceModel: model)?.split(separator: "/").last.map(String.init) else {
+            return .unknown
+        }
+        if name.contains("qwen3")
+            || name.contains("qwen4")
+            || name.range(of: #"(?:^|[^a-z0-9])ornith(?:$|[^a-z0-9])"#, options: .regularExpression) != nil {
+            return .required
+        }
+        if name.contains("inkling")
+            || name.range(of: #"(?:^|[^a-z0-9])flint(?:$|[^a-z0-9])"#, options: .regularExpression) != nil {
+            return .optional
+        }
+        return .unknown
+    }
+
     private static func isQwen4Name(_ name: String) -> Bool {
         guard name.contains("qwen4") else { return false }
         // Qwen3.8-Flash-Next is built on the Qwen4Exp architecture, and an MLX

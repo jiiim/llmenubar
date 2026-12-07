@@ -161,6 +161,52 @@ enum ModelDownloadSubject: Equatable, Sendable {
     case loopAdapter
 }
 
+extension ModelStorageReport {
+    /// Offline download status for `subject`. Stays `.unknown` when the selected
+    /// Splash build does not match the offline rules and assembly layout read
+    /// here (`SplashBuild.offlineChecksMatch`). Touches the disk; call off the
+    /// main thread.
+    static func assessOffline(
+        model: String,
+        subject: ModelDownloadSubject,
+        languageOnly: Bool,
+        location: ModelCache.Location,
+        revision: String,
+        offlineChecksMatch: Bool,
+        installedSelection: SplashInstallation.Selection?
+    ) -> ModelStorageReport {
+        guard offlineChecksMatch else {
+            return ModelStorageReport(location: location, freeBytes: nil, outcome: .unknown)
+        }
+        let free = ModelCache.freeBytes(at: location.path)
+        let installationLink = installedSelection?.linkPath()
+        let installed = installationLink.map(SplashInstallation.hasVerifiedAssembly(at:)) == true
+        let present: Bool
+        switch subject {
+        case .loopAdapter:
+            present = ModelCache.holdsLoopAdapter(model, in: location.path)
+        case .draft:
+            present = installed
+                || ModelCache.holdsDraft(
+                    model,
+                    revision: revision,
+                    installationLink: installationLink,
+                    in: location.path
+                )
+        case .model:
+            present = installed
+                || ModelCache.holdsModel(
+                    model,
+                    revision: revision,
+                    languageOnly: languageOnly,
+                    installationLink: installationLink,
+                    in: location.path
+                )
+        }
+        return ModelStorageReport(location: location, freeBytes: free, outcome: present ? .alreadyDownloaded : .unknown)
+    }
+}
+
 /// Whether what Splash downloads from Hugging Face is in the cache, or what
 /// it still needs, for the line under the field that names it: the download
 /// location is further down.
@@ -223,29 +269,15 @@ struct ModelDownloadStatusView: View {
                 let installedSelection = check.installedSelection
                 let location = check.location
                 report = await Task.detached(priority: .utility) {
-                    // For a build whose offline rules were not read, Splash
-                    // decides: no verdict.
-                    guard offlineChecksMatch else {
-                        return ModelStorageReport(location: location, freeBytes: nil, outcome: .unknown)
-                    }
-                    let free = ModelCache.freeBytes(at: location.path)
-                    let present: Bool
-                    switch subject {
-                    case .loopAdapter:
-                        present = ModelCache.holdsLoopAdapter(model, in: location.path)
-                    case .draft:
-                        present = installedSelection?.hasVerifiedAssembly() == true
-                            || ModelCache.holdsDraft(model, revision: revision, in: location.path)
-                    case .model:
-                        present = installedSelection?.hasVerifiedAssembly() == true
-                            || ModelCache.holdsModel(
-                                model,
-                                revision: revision,
-                                languageOnly: languageOnly,
-                                in: location.path
-                            )
-                    }
-                    return ModelStorageReport(location: location, freeBytes: free, outcome: present ? .alreadyDownloaded : .unknown)
+                    ModelStorageReport.assessOffline(
+                        model: model,
+                        subject: subject,
+                        languageOnly: languageOnly,
+                        location: location,
+                        revision: revision,
+                        offlineChecksMatch: offlineChecksMatch,
+                        installedSelection: installedSelection
+                    )
                 }.value
             } else {
                 switch subject {

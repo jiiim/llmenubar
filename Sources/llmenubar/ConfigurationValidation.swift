@@ -73,13 +73,15 @@ struct SplashDerivedState: Equatable, Sendable {
         guard config.offline, build.offlineChecksMatch else { return [:] }
         var issues: [ServerConfiguration.Config.Field: String] = [:]
         let cache = config.effectiveModelCacheLocation.path
-        let installed = SplashInstallation.selection(for: config)?.hasVerifiedAssembly() == true
+        let installationLink = SplashInstallation.selection(for: config)?.linkPath()
+        let installed = installationLink.map(SplashInstallation.hasVerifiedAssembly(at:)) == true
         if config.requiresOfflineCache(for: .huggingFaceModel),
            !installed,
            !ModelCache.holdsModel(
             config.huggingFaceModel,
             revision: config.revision,
             languageOnly: config.languageOnly,
+            installationLink: installationLink,
             in: cache
            ) {
             issues[.huggingFaceModel] = offlineMessage(for: .huggingFaceModel)
@@ -87,7 +89,12 @@ struct SplashDerivedState: Equatable, Sendable {
         // A blank draft is the engine's own choice, which is not known here.
         if config.requiresOfflineCache(for: .draftModel),
            !installed,
-           !ModelCache.holdsDraft(config.draftModel, revision: config.draftRevision, in: cache) {
+           !ModelCache.holdsDraft(
+            config.draftModel,
+            revision: config.draftRevision,
+            installationLink: installationLink,
+            in: cache
+           ) {
             issues[.draftModel] = offlineMessage(for: .draftModel)
         }
         if config.requiresOfflineCache(for: .loopAdapterPath),

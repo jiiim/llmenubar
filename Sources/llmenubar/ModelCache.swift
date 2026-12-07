@@ -6,10 +6,10 @@ import Foundation
 
 /// Where Hugging Face models download to, and what it takes to put one there.
 ///
-/// Splash downloads into the Hugging Face cache: `HF_HUB_CACHE`, else `hub`
-/// under `HF_HOME`, else `~/.cache/huggingface/hub`. LLMenuBar can set
-/// `HF_HUB_CACHE` itself; without that it uses what the user already has
-/// configured for Hugging Face.
+/// Splash downloads into the Hugging Face cache: `HF_HUB_CACHE`, else
+/// `HUGGINGFACE_HUB_CACHE`, else `hub` under `HF_HOME`, else
+/// `~/.cache/huggingface/hub`. LLMenuBar can set `HF_HUB_CACHE` itself;
+/// without that it uses what the user already has configured for Hugging Face.
 enum ModelCache {
     /// What decided the location.
     enum Source: Hashable, Sendable {
@@ -63,14 +63,17 @@ enum ModelCache {
     }
 
     /// The cache a set of Hugging Face variables names, or nil when they name
-    /// none: `HF_HUB_CACHE`, else `hub` under `HF_HOME`, else under
-    /// `XDG_CACHE_HOME`.
+    /// none: `HF_HUB_CACHE`, else `HUGGINGFACE_HUB_CACHE`, else `hub` under
+    /// `HF_HOME`, else under `XDG_CACHE_HOME`.
     static func location(fromVariables variables: [String: String], home: String = NSHomeDirectory()) -> Location? {
         func value(_ name: String) -> String? {
             variables[name].map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
         }
         if let cache = value("HF_HUB_CACHE") {
             return Location(path: absolute(cache, home: home), source: .variable("HF_HUB_CACHE"))
+        }
+        if let legacyCache = value("HUGGINGFACE_HUB_CACHE") {
+            return Location(path: absolute(legacyCache, home: home), source: .variable("HUGGINGFACE_HUB_CACHE"))
         }
         if let hfHome = value("HF_HOME") {
             return Location(path: absolute(hfHome, home: home) + "/hub", source: .variable("HF_HOME"))
@@ -189,16 +192,44 @@ enum ModelCache {
             ? root : nil
     }
 
+    /// Commits of `repository` pinned in `cache` for `installationLink`, matching
+    /// Splash 1.7.8 `install/hub.py:_cached_commits`: commits recorded in
+    /// `installationLink/model.json`, followed by `refs/splash/<owner>/<commit>`
+    /// newest first.
+    private static func pinnedCommits(of repository: String, installationLink: String, in cache: String) -> [String] {
+        var commits = SplashInstallation.recordedSourceCommits(of: repository, at: installationLink)
+        var refs: [(commit: String, seconds: Int, nanoseconds: Int)] = []
+        let splashRefs = "\(cache)/\(repositoryFolder(repository))/refs/splash"
+        for owner in SplashInstallation.pinOwners(for: installationLink) {
+            let folder = "\(splashRefs)/\(owner)"
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+            for name in names where isCommitHash(name) {
+                let path = "\(folder)/\(name)"
+                var fileStat = stat()
+                guard stat(path, &fileStat) == 0 else { continue }
+                refs.append((name.lowercased(), Int(fileStat.st_mtimespec.tv_sec), Int(fileStat.st_mtimespec.tv_nsec)))
+            }
+        }
+        refs.sort { ($0.seconds, $0.nanoseconds) > ($1.seconds, $1.nanoseconds) }
+        for ref in refs where !commits.contains(ref.commit) {
+            commits.append(ref.commit)
+        }
+        return commits
+    }
+
     /// The snapshot folders of `repository` that Splash may read offline:
     /// - A pinned 40-character commit SHA uses only its own snapshot.
-    /// - A named branch or tag uses only the commit recorded in `refs/<revision>`.
-    /// - The default branch uses `refs/main`; when `allowFallbackSnapshots` is
-    ///   true (a GGUF `:VARIANT` selection, matching Splash's `_cached_holding`),
-    ///   other cached snapshots of `repository` are also checked if `refs/main`
-    ///   exists and lacks the variant.
+    /// - Otherwise checks the installation's recorded source commits and
+    ///   `refs/splash/<owner>/<commit>` pins (when `installationLink` is given),
+    ///   then `refs/<revision or "main">`, picking the first with a cached
+    ///   snapshot directory.
+    /// - For the default branch with `allowFallbackSnapshots` (a GGUF `:VARIANT`
+    ///   selection, matching Splash's `_cached_holding`), other cached snapshots
+    ///   of `repository` are also checked if the primary snapshot lacks it.
     private static func cachedSnapshotRoots(
         of repository: String,
         revision: String = "",
+        installationLink: String? = nil,
         allowFallbackSnapshots: Bool = false,
         in cache: String
     ) -> [String] {
@@ -206,14 +237,28 @@ enum ModelCache {
         if isCommitHash(trimmed) {
             return snapshotDirectory(of: repository, commit: trimmed, in: cache).map { [$0] } ?? []
         }
-        guard let recordedCommit = commit(forRevision: trimmed, of: repository, in: cache),
-              let primary = snapshotDirectory(of: repository, commit: recordedCommit, in: cache)
-        else { return [] }
-        guard trimmed.isEmpty, allowFallbackSnapshots else { return [primary] }
+        var candidates: [String] = []
+        if let installationLink {
+            candidates.append(contentsOf: pinnedCommits(of: repository, installationLink: installationLink, in: cache))
+        }
+        if let refCommit = commit(forRevision: trimmed, of: repository, in: cache), !candidates.contains(refCommit) {
+            candidates.append(refCommit)
+        }
+        var primaryCommit: String?
+        var primaryRoot: String?
+        for candidate in candidates {
+            if let root = snapshotDirectory(of: repository, commit: candidate, in: cache) {
+                primaryCommit = candidate
+                primaryRoot = root
+                break
+            }
+        }
+        guard let primaryCommit, let primaryRoot else { return [] }
+        guard trimmed.isEmpty, allowFallbackSnapshots else { return [primaryRoot] }
         let snapshots = "\(cache)/\(repositoryFolder(repository))/snapshots"
         let names = (try? FileManager.default.contentsOfDirectory(atPath: snapshots)) ?? []
-        var roots = [primary]
-        for name in names where isCommitHash(name) && name.lowercased() != recordedCommit {
+        var roots = [primaryRoot]
+        for name in names where isCommitHash(name) && name.lowercased() != primaryCommit {
             if let root = snapshotDirectory(of: repository, commit: name, in: cache) {
                 roots.append(root)
             }
@@ -240,68 +285,202 @@ enum ModelCache {
     /// `upstream.VISION_TOWER`), omitted when serving `--language-only`.
     private static let visionTowerPrefixes = ["vision_tower.", "model.visual.", "model.vision_tower."]
 
+    /// Whether an MLX snapshot supplies an image processor configuration
+    /// (`preprocessor_config.json`, or `processor_config.json` containing an
+    /// `image_processor` object, matching Splash `upstream._image_processor`).
+    private static func hasImageProcessorConfig(at root: String, files names: Set<String>) -> Bool {
+        if names.contains("preprocessor_config.json") { return true }
+        guard names.contains("processor_config.json"),
+              let data = FileManager.default.contents(atPath: "\(root)/processor_config.json"),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["image_processor"] is [String: Any]
+        else { return false }
+        return true
+    }
+
+    /// The tensor names recorded in a `.safetensors` file's header (8-byte
+    /// little-endian length followed by a JSON object, excluding `__metadata__`),
+    /// matching Splash 1.7.8 `upstream._safetensors_tensors`.
+    private static func safetensorsTensorNames(atPath path: String) -> Set<String>? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        guard let sizeData = try? handle.read(upToCount: 8), sizeData.count == 8 else { return nil }
+        var rawSize: UInt64 = 0
+        for (index, byte) in sizeData.enumerated() {
+            rawSize |= UInt64(byte) << (UInt64(index) * 8)
+        }
+        guard rawSize >= 2, rawSize <= 100_000_000 else { return nil }
+        let headerSize = Int(rawSize)
+        guard let headerData = try? handle.read(upToCount: headerSize),
+              headerData.count == headerSize,
+              let header = try? JSONSerialization.jsonObject(with: headerData) as? [String: Any]
+        else { return nil }
+        var tensors = Set(header.keys)
+        tensors.remove("__metadata__")
+        return tensors
+    }
+
     /// Whether a cached snapshot holds a complete MLX checkpoint:
     /// `config.json`, the required tokenizer files (`tokenizer.json` and
     /// `tokenizer_config.json` at root, or under `tokenizer-compat/` when the
-    /// root has no `tokenizer.json`), and either `model.safetensors` or every
-    /// required shard listed in `model.safetensors.index.json`.
-    private static func holdsMLXSnapshot(at root: String, files names: Set<String>, languageOnly: Bool) -> Bool {
+    /// root has no `tokenizer.json`), an image processor file when the family
+    /// requires vision (Qwen families with `languageOnly == false`), and either
+    /// `model.safetensors` (with vision tower tensors when vision is required)
+    /// or every required shard listed in `model.safetensors.index.json`
+    /// (excluding vision-only shards when `languageOnly` is true or for
+    /// Flint/Inkling, whose vision tower is absent or falls back to text).
+    private static func holdsMLXSnapshot(
+        at root: String,
+        files names: Set<String>,
+        model: String,
+        languageOnly: Bool
+    ) -> Bool {
         guard names.contains("config.json") else { return false }
         let tokenizerPrefix = !names.contains("tokenizer.json") && names.contains("tokenizer-compat/tokenizer.json")
             ? "tokenizer-compat/" : ""
         guard names.contains(tokenizerPrefix + "tokenizer.json"),
               names.contains(tokenizerPrefix + "tokenizer_config.json")
         else { return false }
-        if names.contains("model.safetensors.index.json") {
-            guard let shards = shardedSafetensorsFiles(
-                in: "\(root)/model.safetensors.index.json",
-                excludingPrefixes: languageOnly ? visionTowerPrefixes : []
-            ), !shards.isEmpty else { return false }
-            return shards.allSatisfy(names.contains)
+
+        let visionRequirement = ModelFamily.mlxVisionRequirement(
+            configAtPath: "\(root)/config.json",
+            huggingFaceModel: model
+        )
+        let checkVisionShards = !languageOnly && visionRequirement != .optional
+        if !languageOnly, visionRequirement == .required,
+           !hasImageProcessorConfig(at: root, files: names) {
+            return false
         }
-        return names.contains("model.safetensors")
+
+        if names.contains("model.safetensors.index.json") {
+            let indexPath = "\(root)/model.safetensors.index.json"
+            guard let textShards = shardedSafetensorsFiles(
+                in: indexPath,
+                excludingPrefixes: visionTowerPrefixes
+            ), !textShards.isEmpty else { return false }
+            guard textShards.allSatisfy(names.contains) else { return false }
+            if checkVisionShards {
+                guard let allShards = shardedSafetensorsFiles(in: indexPath),
+                      !allShards.isEmpty,
+                      allShards.allSatisfy(names.contains)
+                else { return false }
+                if visionRequirement == .required {
+                    guard let visionShards = shardedSafetensorsFiles(
+                        in: indexPath,
+                        onlyPrefixes: visionTowerPrefixes
+                    ), !visionShards.isEmpty else { return false }
+                }
+            }
+            return true
+        }
+        guard names.contains("model.safetensors") else { return false }
+        if !languageOnly, visionRequirement == .required {
+            guard let tensors = safetensorsTensorNames(atPath: "\(root)/model.safetensors"),
+                  tensors.contains(where: { tensor in
+                      visionTowerPrefixes.contains(where: { tensor.hasPrefix($0) })
+                  })
+            else { return false }
+        }
+        return true
+    }
+
+    /// Whether `root` holds a single unambiguous root GGUF vision projector
+    /// accepted by Splash 1.7.8 `upstream.select_vision` for Qwen families
+    /// (`BF16`, then `F32`, then `F16`, refusing two projectors of the same
+    /// highest-priority precision).
+    private static func holdsSelectableVisionProjector(in root: String, files names: [String]) -> Bool {
+        let projectors = HubModelFiles.rootProjectors(in: names)
+        guard !projectors.isEmpty else { return false }
+        var counts: [SplashModel.GGUFProjectorPrecision: Int] = [:]
+        for name in projectors {
+            if let precision = SplashModel.ggufProjectorPrecision(atPath: "\(root)/\(name)") {
+                counts[precision, default: 0] += 1
+            }
+        }
+        for precision in [SplashModel.GGUFProjectorPrecision.bf16, .f32, .f16] {
+            let count = counts[precision, default: 0]
+            if count == 1 { return true }
+            if count > 1 { return false }
+        }
+        return false
+    }
+
+    private static func holdsGGUFSnapshot(
+        at root: String,
+        files names: [String],
+        model: String,
+        variant: String?,
+        languageOnly: Bool
+    ) -> Bool {
+        let hubFiles = names.map { HubFile(name: $0, bytes: nil) }
+        let weights = HubModelFiles.selectGGUF(in: hubFiles, variant: variant)
+        guard !weights.isEmpty, HubModelFiles.isWhole(weights) else { return false }
+        guard !languageOnly else { return true }
+        let needsProjector: Bool
+        if let architecture = SplashModel.ggufArchitecture(atPath: "\(root)/\(weights[0].name)") {
+            needsProjector = ModelFamily.ggufArchitectureRequiresVisionProjector(architecture)
+        } else {
+            needsProjector = ModelFamily.requiresVisionProjector(huggingFaceModel: model)
+        }
+        return !needsProjector || holdsSelectableVisionProjector(in: root, files: names)
     }
 
     /// Whether some eligible revision in the cache holds the Hugging Face model
     /// whole, which is what an engine that works offline needs: every part of
-    /// the variant's split GGUF, a complete MLX safetensors checkpoint, or a
-    /// single root GGUF when no variant was named.
+    /// the selected GGUF (and its vision projector when the family requires one
+    /// and `languageOnly` is false), or a complete MLX safetensors checkpoint.
     static func holdsModel(
         _ model: String,
         revision: String = "",
         languageOnly: Bool = false,
+        installationLink: String? = nil,
         in cache: String
     ) -> Bool {
         guard let parsed = HubModelFiles.parse(model) else { return false }
         let roots = cachedSnapshotRoots(
             of: parsed.repository,
             revision: revision,
+            installationLink: installationLink,
             allowFallbackSnapshots: parsed.variant != nil,
             in: cache
         )
         return roots.contains { root in
             let names = files(inSnapshot: root)
-            if parsed.variant == nil {
-                if names.contains(where: { $0.lowercased().hasSuffix(".safetensors") }) {
-                    return holdsMLXSnapshot(at: root, files: Set(names), languageOnly: languageOnly)
-                }
-                let hubFiles = names.map { HubFile(name: $0, bytes: nil) }
-                let needed = HubModelFiles.singleRootGGUF(in: hubFiles)
-                return !needed.isEmpty && HubModelFiles.isWhole(needed)
+            if parsed.variant == nil, names.contains(where: { $0.lowercased().hasSuffix(".safetensors") }) {
+                return holdsMLXSnapshot(
+                    at: root,
+                    files: Set(names),
+                    model: model,
+                    languageOnly: languageOnly
+                )
             }
-            let hubFiles = names.map { HubFile(name: $0, bytes: nil) }
-            let needed = HubModelFiles.needed(from: hubFiles, variant: parsed.variant, languageOnly: true)
-            return !needed.isEmpty && HubModelFiles.isWhole(needed)
+            return holdsGGUFSnapshot(
+                at: root,
+                files: names,
+                model: model,
+                variant: parsed.variant,
+                languageOnly: languageOnly
+            )
         }
     }
 
     /// Whether some eligible revision in the cache holds a draft repository's
     /// files: `config.json`, and either `model.safetensors` or every shard
     /// listed in `model.safetensors.index.json`.
-    static func holdsDraft(_ repository: String, revision: String = "", in cache: String) -> Bool {
+    static func holdsDraft(
+        _ repository: String,
+        revision: String = "",
+        installationLink: String? = nil,
+        in cache: String
+    ) -> Bool {
         let trimmed = repository.trimmingCharacters(in: .whitespacesAndNewlines)
         guard SplashModel.isRepositoryID(trimmed) else { return false }
-        return cachedSnapshotRoots(of: trimmed, revision: revision, in: cache).contains { root in
+        return cachedSnapshotRoots(
+            of: trimmed,
+            revision: revision,
+            installationLink: installationLink,
+            in: cache
+        ).contains { root in
             let names = Set(files(inSnapshot: root))
             guard names.contains("config.json") else { return false }
             if names.contains("model.safetensors.index.json") {
@@ -316,7 +495,8 @@ enum ModelCache {
 
     private static func shardedSafetensorsFiles(
         in indexPath: String,
-        excludingPrefixes: [String] = []
+        excludingPrefixes: [String] = [],
+        onlyPrefixes: [String]? = nil
     ) -> Set<String>? {
         guard let data = FileManager.default.contents(atPath: indexPath),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -327,6 +507,7 @@ enum ModelCache {
         for (tensor, value) in weightMap {
             guard let name = value as? String, !name.isEmpty else { return nil }
             if excludingPrefixes.contains(where: { tensor.hasPrefix($0) }) { continue }
+            if let onlyPrefixes, !onlyPrefixes.contains(where: { tensor.hasPrefix($0) }) { continue }
             guard !name.contains("/"), name.hasSuffix(".safetensors") else { return nil }
             shards.insert(name)
         }
@@ -365,7 +546,7 @@ enum ModelCache {
 /// Dock never reads. Setup asks a login shell once, so the folder they meant
 /// can be offered and saved; nothing reads the shell after that.
 enum LoginShellEnvironment {
-    static let names: Set<String> = ["HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"]
+    static let names: Set<String> = ["HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"]
 
     private static let begin = "__LLMENUBAR_ENV_BEGIN__"
     private static let end = "__LLMENUBAR_ENV_END__"

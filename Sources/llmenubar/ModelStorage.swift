@@ -38,6 +38,19 @@ enum HubModelFiles {
         file.name.lowercased().contains("mmproj")
     }
 
+    /// Root GGUF vision projector files (`mmproj*.gguf`), matching Splash's
+    /// `select_vision` (`root_ggufs` + `projector_named`).
+    static func rootProjectors(in names: [String]) -> [String] {
+        names.filter { name in
+            !name.contains("/") && name.lowercased().hasSuffix(".gguf") && name.lowercased().contains("mmproj")
+        }.sorted()
+    }
+
+    /// Whether `names` holds any root GGUF vision projector (`mmproj*.gguf`).
+    static func hasRootProjector(in names: [String]) -> Bool {
+        !rootProjectors(in: names).isEmpty
+    }
+
     /// A file published beside a model, which Splash never fetches: an MTP
     /// head (`mtp-*.gguf`) or an importance matrix (`imatrix*.gguf`,
     /// `*-imatrix.gguf`, `*.imatrix.gguf`).
@@ -79,14 +92,19 @@ enum HubModelFiles {
         return groups.values.contains { $0.valid && $0.parts == Set(1..<$0.count) }
     }
 
-    /// Whether `files`, chosen by `needed`, hold every part of each split GGUF:
-    /// all of its parts, or for a root split GGUF all but the last with the
-    /// shared n-gram table in its place.
+    /// Whether `files`, chosen by `selectGGUF`, hold one complete GGUF target:
+    /// a single whole file, every part of a split GGUF, or for a root split
+    /// GGUF all parts but the last with the shared n-gram table in its place.
     static func isWhole(_ files: [HubFile]) -> Bool {
         let hasTable = files.contains { $0.name.hasPrefix(sharedTables) }
+        let modelFiles = files.filter { !$0.name.hasPrefix(sharedTables) && !isProjector($0) }
+        guard !modelFiles.isEmpty else { return false }
         var groups: [String: (count: Int, parts: Set<Int>)] = [:]
-        for file in files where !file.name.hasPrefix(sharedTables) {
-            guard let range = file.name.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression) else { continue }
+        for file in modelFiles {
+            guard let range = file.name.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression) else {
+                if modelFiles.count > 1 { return false }
+                continue
+            }
             let numbers = file.name[range].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
             guard numbers.count == 2, numbers[0] >= 1, numbers[1] >= 1 else { return false }
             let key = String(file.name[..<range.lowerBound])
@@ -95,6 +113,7 @@ enum HubModelFiles {
             group.parts.insert(numbers[0])
             groups[key] = group
         }
+        if modelFiles.count > 1, groups.count != 1 { return false }
         return groups.allSatisfy { key, group in
             let isRoot = !key.contains("/")
             return group.parts == Set(1...group.count)
@@ -102,70 +121,137 @@ enum HubModelFiles {
         }
     }
 
-    private struct RootGGUFTargetKey: Hashable {
-        let model: String
+    private struct GGUFTargetKey: Hashable {
+        let name: String
         let isSplit: Bool
     }
 
-    /// The single root GGUF target Splash selects when a repository has no
-    /// safetensors checkpoint and no `:VARIANT` was named: the root targets'
-    /// only model name (preferring a whole file over split parts of the same
-    /// name), with the shared n-gram table when a split target lacks only its
-    /// last part. Empty when there are none or several root model names.
-    static func singleRootGGUF(in files: [HubFile]) -> [HubFile] {
-        var targets: [RootGGUFTargetKey: [HubFile]] = [:]
+    private struct GGUFTarget {
+        let name: String
+        let isSplit: Bool
+        let files: [HubFile]
+    }
+
+    private static func rootTargets(in files: [HubFile]) -> [GGUFTarget] {
+        var grouped: [GGUFTargetKey: [HubFile]] = [:]
         for file in files where !file.name.contains("/") && isGGUF(file) && !isProjector(file) && !isCompanion(file) {
             if let suffix = file.name.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression) {
                 let model = String(file.name[..<suffix.lowerBound])
-                targets[RootGGUFTargetKey(model: model, isSplit: true), default: []].append(file)
+                grouped[GGUFTargetKey(name: model, isSplit: true), default: []].append(file)
             } else {
                 let model = String(file.name.dropLast(5))
-                targets[RootGGUFTargetKey(model: model, isSplit: false), default: []].append(file)
+                grouped[GGUFTargetKey(name: model, isSplit: false), default: []].append(file)
             }
         }
-        let names = Set(targets.keys.map(\.model))
-        guard names.count == 1, let onlyName = names.first else { return [] }
-        if let whole = targets[RootGGUFTargetKey(model: onlyName, isSplit: false)] {
-            return whole
+        let table = sharedTable(in: files)
+        return grouped.map { key, groupFiles in
+            var sorted = groupFiles.sorted { $0.name < $1.name }
+            if key.isSplit, let table, lacksLastPart(sorted) {
+                sorted.append(table)
+            }
+            return GGUFTarget(name: key.name, isSplit: key.isSplit, files: sorted)
         }
-        guard var parts = targets[RootGGUFTargetKey(model: onlyName, isSplit: true)] else { return [] }
-        if lacksLastPart(parts), let table = sharedTable(in: files) {
-            parts.append(table)
+        .sorted { ($0.name, $0.isSplit ? 1 : 0) < ($1.name, $1.isSplit ? 1 : 0) }
+    }
+
+    private static func folderTargets(in files: [HubFile]) -> [GGUFTarget] {
+        var grouped: [String: (name: String, files: [HubFile])] = [:]
+        for file in files where !file.name.hasPrefix(sharedTables) && isGGUF(file) && !isProjector(file) && !isCompanion(file) {
+            let parts = file.name.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
+            let folder = String(parts[0])
+            let key = folder.lowercased()
+            var entry = grouped[key] ?? (folder, [])
+            entry.files.append(file)
+            grouped[key] = entry
         }
-        return parts
+        return grouped.values
+            .sorted { $0.name < $1.name }
+            .map { entry in
+                let sorted = entry.files.sorted { $0.name < $1.name }
+                let isSplit = sorted.count > 1
+                    || sorted[0].name.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression) != nil
+                return GGUFTarget(name: entry.name, isSplit: isSplit, files: sorted)
+            }
+    }
+
+    /// Selects the target GGUF files matching Splash 1.7.8 `upstream.select_gguf`:
+    /// - Without `:VARIANT`: the root targets' single model name (preferring a
+    ///   whole file over split parts of the same name).
+    /// - With `:VARIANT`:
+    ///   1. The single root target whose suffix after the shared `-`-delimited
+    ///      prefix of all root targets equals `variant` (`X-Q4_K_M` for
+    ///      `Q4_K_M`, not `X-UD-Q4_K_M`).
+    ///   2. A folder named `variant` (case-insensitive).
+    ///   3. The single root target ending in `-variant`, else `.variant`.
+    static func selectGGUF(in files: [HubFile], variant: String?) -> [HubFile] {
+        let targets = rootTargets(in: files)
+        let names = Set(targets.map(\.name)).sorted()
+
+        func namedTarget(_ selected: [String]) -> [HubFile]? {
+            guard selected.count == 1, let onlyName = selected.first else { return nil }
+            if let whole = targets.first(where: { $0.name == onlyName && !$0.isSplit }) {
+                return whole.files
+            }
+            return targets.first(where: { $0.name == onlyName && $0.isSplit })?.files
+        }
+
+        guard let variant else {
+            return namedTarget(names) ?? []
+        }
+        let loweredVariant = variant.lowercased()
+
+        if !names.isEmpty {
+            let words = names.map { $0.split(separator: "-", omittingEmptySubsequences: false).map(String.init) }
+            var shared = words[0].count
+            for entry in words.dropFirst() {
+                shared = min(shared, entry.count)
+                for index in 0..<shared where entry[index] != words[0][index] {
+                    shared = index
+                    break
+                }
+            }
+            let exact = zip(names, words).compactMap { name, own in
+                own.dropFirst(shared).joined(separator: "-").lowercased() == loweredVariant ? name : nil
+            }
+            if let selected = namedTarget(exact) { return selected }
+        }
+
+        if let folder = folderTargets(in: files).first(where: { $0.name.lowercased() == loweredVariant }) {
+            return folder.files
+        }
+
+        var ending = names.filter { $0.lowercased().hasSuffix("-" + loweredVariant) }
+        if ending.isEmpty {
+            ending = names.filter { $0.lowercased().hasSuffix("." + loweredVariant) }
+        }
+        return namedTarget(ending) ?? []
+    }
+
+    /// The single root GGUF target Splash selects when a repository has no
+    /// safetensors checkpoint and no `:VARIANT` was named.
+    static func singleRootGGUF(in files: [HubFile]) -> [HubFile] {
+        selectGGUF(in: files, variant: nil)
     }
 
     /// The files a start fetches. A GGUF variant is the GGUF file or the shards
-    /// whose name carries it, plus the vision projector unless the model is
-    /// served as text only; a repository with no variant is its safetensors
-    /// weights and configuration, or its single root GGUF target when it holds
-    /// no safetensors checkpoint.
+    /// Splash selects for it, plus the smallest root vision projector unless
+    /// the model is served as text only; a repository with no variant is its
+    /// safetensors weights and configuration, or its single root GGUF target
+    /// when it holds no safetensors checkpoint.
     static func needed(from files: [HubFile], variant: String?, languageOnly: Bool) -> [HubFile] {
-        guard let variant else {
-            if files.contains(where: { $0.name.lowercased().hasSuffix(".safetensors") }) {
-                return files.filter { file in
-                    let ext = (file.name as NSString).pathExtension.lowercased()
-                    return !isGGUF(file) && !ignored.contains(ext) && !file.name.hasPrefix(".")
-                }
+        if variant == nil, files.contains(where: { $0.name.lowercased().hasSuffix(".safetensors") }) {
+            return files.filter { file in
+                let ext = (file.name as NSString).pathExtension.lowercased()
+                return !isGGUF(file) && !ignored.contains(ext) && !file.name.hasPrefix(".")
             }
-            let weights = singleRootGGUF(in: files)
-            guard !weights.isEmpty else { return [] }
-            guard !languageOnly else { return weights }
-            let projector = files.filter(isProjector).min { ($0.bytes ?? .max) < ($1.bytes ?? .max) }
-            return weights + (projector.map { [$0] } ?? [])
         }
-        let escaped = NSRegularExpression.escapedPattern(for: variant.lowercased())
-        let pattern = try? NSRegularExpression(pattern: "(^|[-./])\(escaped)([-./]|$)")
-        var weights = files.filter { file in
-            guard isGGUF(file), !isProjector(file), !isCompanion(file), !file.name.hasPrefix(sharedTables) else { return false }
-            let name = file.name.lowercased()
-            return pattern?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
-        }
-        if lacksLastPart(weights), let table = sharedTable(in: files) {
-            weights.append(table)
-        }
+        let weights = selectGGUF(in: files, variant: variant)
+        guard !weights.isEmpty else { return [] }
         guard !languageOnly else { return weights }
-        let projector = files.filter(isProjector).min { ($0.bytes ?? .max) < ($1.bytes ?? .max) }
+        let projector = files
+            .filter { !$0.name.contains("/") && isGGUF($0) && isProjector($0) }
+            .min { ($0.bytes ?? .max) < ($1.bytes ?? .max) }
         return weights + (projector.map { [$0] } ?? [])
     }
 
@@ -299,12 +385,12 @@ struct ModelStorageReport: Equatable, Sendable {
         guard !needed.isEmpty else {
             return ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
         }
-        // Splash chooses among a repository's projectors by content, so any
-        // projector already in the cache means the model's vision is there.
-        let projectors = files.filter { $0.name.lowercased().contains("mmproj") }
-        let hasProjector = projectors.contains { ModelCache.holds($0.name, of: parsed.repository, in: location.path, commit: commit) }
+        // Splash chooses among a repository's root GGUF projectors by content,
+        // so any root GGUF projector already in the cache means vision is there.
+        let rootProjectors = Set(HubModelFiles.rootProjectors(in: files.map(\.name)))
+        let hasProjector = rootProjectors.contains { ModelCache.holds($0, of: parsed.repository, in: location.path, commit: commit) }
         let missing = needed.filter { file in
-            if file.name.lowercased().contains("mmproj"), hasProjector { return false }
+            if rootProjectors.contains(file.name), hasProjector { return false }
             return !ModelCache.holds(file.name, of: parsed.repository, in: location.path, commit: commit)
         }
         return report(missing: missing, location: location, freeBytes: free)

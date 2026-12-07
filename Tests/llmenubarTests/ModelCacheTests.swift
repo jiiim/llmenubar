@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright James Martin
 // SPDX-License-Identifier: MIT
 
+import CryptoKit
+import Darwin
 import XCTest
 @testable import llmenubar
 
@@ -39,6 +41,10 @@ final class ModelCacheTests: XCTestCase {
             .init(path: "/Volumes/Models/hf", source: .variable("HF_HUB_CACHE"))
         )
         XCTAssertEqual(
+            location(process: ["HUGGINGFACE_HUB_CACHE": "/Volumes/Legacy/hf"]),
+            .init(path: "/Volumes/Legacy/hf", source: .variable("HUGGINGFACE_HUB_CACHE"))
+        )
+        XCTAssertEqual(
             location(process: ["HF_HOME": "/data/hf"]),
             .init(path: "/data/hf/hub", source: .variable("HF_HOME"))
         )
@@ -51,6 +57,14 @@ final class ModelCacheTests: XCTestCase {
     func testTheCacheVariableBeatsHFHome() {
         XCTAssertEqual(
             location(process: ["HF_HOME": "/home", "HF_HUB_CACHE": "/cache"]).path,
+            "/cache"
+        )
+        XCTAssertEqual(
+            location(process: ["HF_HOME": "/home", "HUGGINGFACE_HUB_CACHE": "/legacy"]).path,
+            "/legacy"
+        )
+        XCTAssertEqual(
+            location(process: ["HUGGINGFACE_HUB_CACHE": "/legacy", "HF_HUB_CACHE": "/cache"]).path,
             "/cache"
         )
     }
@@ -78,6 +92,7 @@ final class ModelCacheTests: XCTestCase {
 
     func testAnInheritedSettingNeedsNoCopy() {
         XCTAssertNil(LoginShellEnvironment.cacheLocation(inheriting: ["HF_HOME": "/already"]))
+        XCTAssertNil(LoginShellEnvironment.cacheLocation(inheriting: ["HUGGINGFACE_HUB_CACHE": "/legacy"]))
     }
 
     func testTheEnvironmentSettingBeatsTheInheritedEnvironment() {
@@ -147,6 +162,7 @@ final class ModelCacheTests: XCTestCase {
         __LLMENUBAR_ENV_BEGIN__
         PATH=/usr/bin
         HF_HUB_CACHE=/Volumes/Models/hf
+        HUGGINGFACE_HUB_CACHE=/Volumes/Legacy/hf
         HF_HOME=/Users/test/hf
         OTHER=1
         __LLMENUBAR_ENV_END__
@@ -154,7 +170,11 @@ final class ModelCacheTests: XCTestCase {
         """
         XCTAssertEqual(
             LoginShellEnvironment.parse(output),
-            ["HF_HUB_CACHE": "/Volumes/Models/hf", "HF_HOME": "/Users/test/hf"]
+            [
+                "HF_HUB_CACHE": "/Volumes/Models/hf",
+                "HUGGINGFACE_HUB_CACHE": "/Volumes/Legacy/hf",
+                "HF_HOME": "/Users/test/hf",
+            ]
         )
         XCTAssertEqual(LoginShellEnvironment.parse("no markers HF_HOME=/x"), [:])
     }
@@ -186,6 +206,43 @@ final class ModelCacheTests: XCTestCase {
             ["Qwen3.8-27B-UD-Q6_K.gguf"]
         )
         XCTAssertEqual(HubModelFiles.needed(from: listing, variant: "Q4_K", languageOnly: true), [])
+    }
+
+    func testVariantSelectionMatchesSplashSelectGGUF() throws {
+        // Complete Model-Q4_K_M.gguf beside an incomplete Model-UD-Q4_K_M split.
+        let mixed = [
+            HubFile(name: "Model-Q4_K_M.gguf", bytes: 10),
+            HubFile(name: "Model-UD-Q4_K_M-00001-of-00002.gguf", bytes: 10),
+        ]
+        XCTAssertEqual(HubModelFiles.selectGGUF(in: mixed, variant: "Q4_K_M").map(\.name), ["Model-Q4_K_M.gguf"])
+        XCTAssertEqual(
+            HubModelFiles.selectGGUF(in: mixed, variant: "UD-Q4_K_M").map(\.name),
+            ["Model-UD-Q4_K_M-00001-of-00002.gguf"]
+        )
+
+        // Whole file is preferred over incomplete split parts of the same name.
+        let wholeAndSplit = [
+            HubFile(name: "Model-Q4_K_M.gguf", bytes: 10),
+            HubFile(name: "Model-Q4_K_M-00001-of-00002.gguf", bytes: 5),
+        ]
+        XCTAssertEqual(HubModelFiles.selectGGUF(in: wholeAndSplit, variant: "Q4_K_M").map(\.name), ["Model-Q4_K_M.gguf"])
+
+        // Dot suffix `.VARIANT` matches when no `-VARIANT` root target exists.
+        let dotted = [HubFile(name: "Model.Q4_K_M.gguf", bytes: 10)]
+        XCTAssertEqual(HubModelFiles.selectGGUF(in: dotted, variant: "Q4_K_M").map(\.name), ["Model.Q4_K_M.gguf"])
+
+        // Offline check accepts :Q4_K_M and rejects incomplete :UD-Q4_K_M in the same snapshot.
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        let repo = cache.appendingPathComponent("models--o--m-GGUF")
+        let snapshot = repo.appendingPathComponent("snapshots/\(commit)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(commit.utf8).write(to: repo.appendingPathComponent("refs/main"))
+        try Data().write(to: snapshot.appendingPathComponent("Model-Q4_K_M.gguf"))
+        try Data().write(to: snapshot.appendingPathComponent("Model-UD-Q4_K_M-00001-of-00002.gguf"))
+        XCTAssertTrue(ModelCache.holdsModel("o/m-GGUF:Q4_K_M", in: cache.path))
+        XCTAssertFalse(ModelCache.holdsModel("o/m-GGUF:UD-Q4_K_M", in: cache.path))
     }
 
     func testShardsAndSubfoldersAreOneVariant() {
@@ -251,6 +308,198 @@ final class ModelCacheTests: XCTestCase {
             contents: Data()
         )
         XCTAssertFalse(ModelCache.holdsModel("o/m-GGUF:Q4", revision: commit, in: cache.path))
+    }
+
+    private func makeGGUFv3Header(architecture: String, tensorTypes: [UInt32] = []) -> Data {
+        var data = Data("GGUF".utf8)
+        func appendUInt32(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        func appendUInt64(_ value: UInt64) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        func appendString(_ text: String) {
+            let bytes = Data(text.utf8)
+            appendUInt64(UInt64(bytes.count))
+            data.append(bytes)
+        }
+        appendUInt32(3) // version 3
+        appendUInt64(UInt64(tensorTypes.count))
+        appendUInt64(3) // metadata kv count
+
+        // Leading scalar + string-array keys exercise skipping before general.architecture.
+        appendString("general.file_type")
+        appendUInt32(4) // uint32
+        appendUInt32(15)
+
+        appendString("tokenizer.ggml.tokens")
+        appendUInt32(9) // array
+        appendUInt32(8) // string elements
+        appendUInt64(2)
+        appendString("a")
+        appendString("b")
+
+        appendString("general.architecture")
+        appendUInt32(8) // string
+        appendString(architecture)
+
+        for (index, typeID) in tensorTypes.enumerated() {
+            appendString("t\(index)")
+            appendUInt32(1) // n_dims
+            appendUInt64(16) // dim[0]
+            appendUInt32(typeID)
+            appendUInt64(0) // offset
+        }
+        return data
+    }
+
+    private func makeSafetensors(tensors: [String]) -> Data {
+        var object: [String: Any] = ["__metadata__": ["format": "mlx"]]
+        for name in tensors {
+            object[name] = ["dtype": "F16", "shape": [1], "data_offsets": [0, 2]]
+        }
+        let header = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+        var data = Data()
+        var length = UInt64(header.count).littleEndian
+        withUnsafeBytes(of: &length) { data.append(contentsOf: $0) }
+        data.append(header)
+        data.append(Data([0, 0]))
+        return data
+    }
+
+    func testGGUFHeaderArchitectureProjectorSelectionAndAmbiguity() throws {
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        func place(_ repo: String, file: String, data: Data = Data()) throws {
+            let repoDir = cache.appendingPathComponent("models--\(repo.replacingOccurrences(of: "/", with: "--"))")
+            let target = repoDir.appendingPathComponent("snapshots/\(commit)/\(file)")
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: target)
+            let refFile = repoDir.appendingPathComponent("refs/main")
+            try FileManager.default.createDirectory(at: refFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(commit.utf8).write(to: refFile)
+        }
+
+        let bf16Projector = makeGGUFv3Header(architecture: "clip", tensorTypes: [30, 0]) // BF16 + F32 -> BF16
+        let f16Projector = makeGGUFv3Header(architecture: "clip", tensorTypes: [1, 0])   // F16 + F32 -> F16
+        let q8Projector = makeGGUFv3Header(architecture: "clip", tensorTypes: [8, 0])    // Q8_0 + F32 -> Q8_0
+        let q4Projector = makeGGUFv3Header(architecture: "clip", tensorTypes: [12])      // Q4_K -> unusable
+
+        // Real GGUF v3 headers are parsed for general.architecture and projector precision.
+        let qwen4File = cache.appendingPathComponent("qwen4.gguf")
+        try makeGGUFv3Header(architecture: "qwen4exp").write(to: qwen4File)
+        XCTAssertEqual(SplashModel.ggufArchitecture(atPath: qwen4File.path), "qwen4exp")
+        let projFile = cache.appendingPathComponent("proj.gguf")
+        try bf16Projector.write(to: projFile)
+        XCTAssertEqual(SplashModel.ggufProjectorPrecision(atPath: projFile.path), .bf16)
+        try f16Projector.write(to: projFile)
+        XCTAssertEqual(SplashModel.ggufProjectorPrecision(atPath: projFile.path), .f16)
+        try q8Projector.write(to: projFile)
+        XCTAssertEqual(SplashModel.ggufProjectorPrecision(atPath: projFile.path), .q8_0)
+        try q4Projector.write(to: projFile)
+        XCTAssertNil(SplashModel.ggufProjectorPrecision(atPath: projFile.path))
+        let badFile = cache.appendingPathComponent("not-gguf.bin")
+        try Data("not gguf".utf8).write(to: badFile)
+        XCTAssertNil(SplashModel.ggufArchitecture(atPath: badFile.path))
+        XCTAssertNil(SplashModel.ggufProjectorPrecision(atPath: badFile.path))
+
+        // Qwen4 GGUF requires a single unambiguous root BF16/F32/F16 projector when not languageOnly.
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf")
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf")
+        XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: true, in: cache.path))
+        // Subfolder projector and Q8_0/unreadable projectors do not satisfy Qwen vision.
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "sub/mmproj-BF16.gguf", data: bf16Projector)
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-Q8_0.gguf", data: q8Projector)
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-corrupt.gguf", data: Data("bad".utf8))
+        XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
+
+        // One BF16 projector (even alongside an F16 projector) is unambiguous and accepted.
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-F16.gguf", data: f16Projector)
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-BF16.gguf", data: bf16Projector)
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
+
+        // Adding a second root BF16 projector makes BF16 ambiguous, matching Splash select_vision refusal.
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-second-BF16.gguf", data: bf16Projector)
+        XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: true, in: cache.path))
+
+        // Generic repo name with a qwen4exp GGUF header still requires a selectable root projector.
+        try place("o/custom-GGUF", file: "model-Q4.gguf", data: makeGGUFv3Header(architecture: "qwen4exp"))
+        XCTAssertFalse(ModelCache.holdsModel("o/custom-GGUF:Q4", languageOnly: false, in: cache.path))
+        XCTAssertTrue(ModelCache.holdsModel("o/custom-GGUF:Q4", languageOnly: true, in: cache.path))
+        try place("o/custom-GGUF", file: "mmproj-F16.gguf", data: f16Projector)
+        XCTAssertTrue(ModelCache.holdsModel("o/custom-GGUF:Q4", languageOnly: false, in: cache.path))
+
+        // Flint (vision=False) and Inkling (text_fallback=True) pass offline without a projector.
+        try place("RecursiveSI/Flint-GGUF", file: "Flint-Q8_0.gguf", data: makeGGUFv3Header(architecture: "flint"))
+        try place("unsloth/Inkling-2-Mini-GGUF", file: "Inkling-2-Mini-UD-Q4_K_M.gguf", data: makeGGUFv3Header(architecture: "inkling2_loop"))
+        XCTAssertTrue(ModelCache.holdsModel("RecursiveSI/Flint-GGUF:Q8_0", languageOnly: false, in: cache.path))
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
+    }
+
+    func testMLXOfflineVisionRulesMatchSplashForInklingFlintAndQwen() throws {
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        func place(_ repo: String, file: String, data: Data = Data()) throws {
+            let repoDir = cache.appendingPathComponent("models--\(repo.replacingOccurrences(of: "/", with: "--"))")
+            let target = repoDir.appendingPathComponent("snapshots/\(commit)/\(file)")
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: target)
+            let refFile = repoDir.appendingPathComponent("refs/main")
+            try FileManager.default.createDirectory(at: refFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(commit.utf8).write(to: refFile)
+        }
+        let shardedIndex = Data(#"{"weight_map":{"model.embed.weight":"model-00001-of-00002.safetensors","model.vision_tower.patch":"model-00002-of-00002.safetensors"}}"#.utf8)
+
+        // 1. Inkling MLX with only the text shard cached passes offline via automatic text fallback.
+        try place("o/custom-inkling", file: "config.json", data: Data(#"{"text_config":{"model_type":"inkling2_loop_text"}}"#.utf8))
+        try place("o/custom-inkling", file: "tokenizer.json")
+        try place("o/custom-inkling", file: "tokenizer_config.json")
+        try place("o/custom-inkling", file: "model.safetensors.index.json", data: shardedIndex)
+        try place("o/custom-inkling", file: "model-00001-of-00002.safetensors")
+        XCTAssertTrue(ModelCache.holdsModel("o/custom-inkling", languageOnly: false, in: cache.path))
+
+        // 2. Flint MLX (vision=False) also needs only non-vision shards and no processor file.
+        try place("o/custom-flint", file: "config.json", data: Data(#"{"model_type":"flint"}"#.utf8))
+        try place("o/custom-flint", file: "tokenizer.json")
+        try place("o/custom-flint", file: "tokenizer_config.json")
+        try place("o/custom-flint", file: "model.safetensors.index.json", data: shardedIndex)
+        try place("o/custom-flint", file: "model-00001-of-00002.safetensors")
+        XCTAssertTrue(ModelCache.holdsModel("o/custom-flint", languageOnly: false, in: cache.path))
+
+        // 3. Qwen4 MLX requires an image processor config (preprocessor_config.json or processor_config.json with image_processor) when not text-only.
+        try place("o/custom-qwen4", file: "config.json", data: Data(#"{"text_config":{"model_type":"qwen4_exp_text"}}"#.utf8))
+        try place("o/custom-qwen4", file: "tokenizer-compat/tokenizer.json")
+        try place("o/custom-qwen4", file: "tokenizer-compat/tokenizer_config.json")
+        try place("o/custom-qwen4", file: "model.safetensors.index.json", data: shardedIndex)
+        try place("o/custom-qwen4", file: "model-00001-of-00002.safetensors")
+        try place("o/custom-qwen4", file: "model-00002-of-00002.safetensors")
+        XCTAssertFalse(ModelCache.holdsModel("o/custom-qwen4", languageOnly: false, in: cache.path), "missing image processor")
+        XCTAssertTrue(ModelCache.holdsModel("o/custom-qwen4", languageOnly: true, in: cache.path), "text-only skips image processor")
+
+        // processor_config.json without image_processor object is still refused.
+        try place("o/custom-qwen4", file: "processor_config.json", data: Data("{}".utf8))
+        XCTAssertFalse(ModelCache.holdsModel("o/custom-qwen4", languageOnly: false, in: cache.path))
+        try place("o/custom-qwen4", file: "processor_config.json", data: Data(#"{"image_processor":{"patch_size":16}}"#.utf8))
+        XCTAssertTrue(ModelCache.holdsModel("o/custom-qwen4", languageOnly: false, in: cache.path))
+
+        // 4. Single-file Qwen4 MLX inspects model.safetensors header for vision tower tensors when vision is enabled.
+        try place("o/single-qwen4", file: "config.json", data: Data(#"{"text_config":{"model_type":"qwen4_exp_text"}}"#.utf8))
+        try place("o/single-qwen4", file: "tokenizer.json")
+        try place("o/single-qwen4", file: "tokenizer_config.json")
+        try place("o/single-qwen4", file: "processor_config.json", data: Data(#"{"image_processor":{"patch_size":16}}"#.utf8))
+        try place("o/single-qwen4", file: "model.safetensors", data: makeSafetensors(tensors: ["model.embed_tokens.weight"]))
+        XCTAssertFalse(ModelCache.holdsModel("o/single-qwen4", languageOnly: false, in: cache.path), "text-only single safetensors lacks vision tower")
+        XCTAssertTrue(ModelCache.holdsModel("o/single-qwen4", languageOnly: true, in: cache.path), "text-only mode accepts single safetensors without vision tower")
+
+        try place("o/single-qwen4", file: "model.safetensors", data: Data("not-safetensors".utf8))
+        XCTAssertFalse(ModelCache.holdsModel("o/single-qwen4", languageOnly: false, in: cache.path), "corrupt header refused with vision")
+
+        try place("o/single-qwen4", file: "model.safetensors", data: makeSafetensors(tensors: ["model.embed_tokens.weight", "model.visual.patch_embed.weight"]))
+        XCTAssertTrue(ModelCache.holdsModel("o/single-qwen4", languageOnly: false, in: cache.path), "vision tower tensor satisfies Qwen single-file MLX")
     }
 
     func testARepositoryWithNoVariantIsItsWeights() {
@@ -326,6 +575,52 @@ final class ModelCacheTests: XCTestCase {
             ),
             "/private/tmp/m/.selections/fb428a47551525a63ebb42a160909c977eed7bf523fec2e4efa8af14025654cc"
         )
+        // Vectors verified against Splash 1.7.8 `install.hub.pin_owners`, including /tmp -> /private/tmp.
+        let expectedDefaultOwner = ["8107f12e15d5e23ea90c231bf93e3626b2db22e6f05f4918e2594671c367675d"]
+        let expectedTextOnlyOwner = ["36cae1fe0f37e14f3f60c87effbb1779411b13ea0a469db51cb7de54102232aa"]
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: "/private/tmp/m/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"),
+            expectedDefaultOwner
+        )
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: "/tmp/m/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"),
+            expectedDefaultOwner
+        )
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: "/private/tmp/m/.selections/8d3dc581446cdc54ce944f96576c817bbbc2c87e47f12e2b9d84ac785ea2f4bb"),
+            expectedTextOnlyOwner
+        )
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: "/tmp/m/.selections/8d3dc581446cdc54ce944f96576c817bbbc2c87e47f12e2b9d84ac785ea2f4bb"),
+            expectedTextOnlyOwner
+        )
+
+        // Equivalent Unicode NFC/NFD directory spellings resolve to the on-disk directory entry's bytes.
+        let unicodeRoot = "/tmp/llmenubar-unicode-\(UUID().uuidString)"
+        let nfcDir = "\(unicodeRoot)/Caf\u{00E9}"
+        let nfdDir = "\(unicodeRoot)/Cafe\u{0301}"
+        XCTAssertEqual(unicodeRoot.withCString { mkdir($0, 0o755) }, 0)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: unicodeRoot) }
+        XCTAssertEqual(nfcDir.withCString { mkdir($0, 0o755) }, 0)
+        let nfcLink = "/private\(nfcDir)/models/o/m-GGUF:Q4"
+        let nfdLink = "\(nfdDir)/models/o/m-GGUF:Q4"
+        let nfcHash = SHA256.hash(data: Data(nfcLink.utf8)).map { String(format: "%02x", $0) }.joined()
+        let nfdHash = SHA256.hash(data: Data("/private\(nfdLink)".utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertNotEqual(nfcHash, nfdHash)
+        XCTAssertEqual(SplashInstallation.pinOwners(for: nfdLink), [nfcHash, nfdHash])
+        XCTAssertEqual(SplashInstallation.pinOwners(for: "\(nfcDir)/models/o/m-GGUF:Q4"), [nfcHash])
+
+        // End-to-end: a pin stored under the NFC owner is found when queried with the decomposed path.
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        let repoDir = cache.appendingPathComponent("models--o--m-GGUF")
+        let snapshot = repoDir.appendingPathComponent("snapshots/\(commit)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("m-Q4.gguf"))
+        let pinFile = repoDir.appendingPathComponent("refs/splash/\(nfcHash)/\(commit)")
+        try FileManager.default.createDirectory(at: pinFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: pinFile)
+        XCTAssertTrue(ModelCache.holdsModel("o/m-GGUF:Q4", languageOnly: true, installationLink: nfdLink, in: cache.path))
 
         // Models directory follows SPLASH_DATA_DIR, source checkout, else Application Support.
         XCTAssertEqual(
@@ -360,10 +655,10 @@ final class ModelCacheTests: XCTestCase {
         FileManager.default.createFile(atPath: checkout.appendingPathComponent("install/launcher.py").path, contents: Data())
         let splashScript = checkout.appendingPathComponent("splash")
         FileManager.default.createFile(atPath: splashScript.path, contents: Data())
-        let resolvedCheckout = checkout.resolvingSymlinksInPath()
+        let resolvedCheckout = SplashInstallation.resolvePath(checkout.path)
         XCTAssertEqual(
             SplashInstallation.modelsDirectory(splashPath: splashScript.path, environmentText: "", process: [:], home: home),
-            resolvedCheckout.appendingPathComponent("install/models").path
+            resolvedCheckout + "/install/models"
         )
         FileManager.default.createFile(atPath: checkout.appendingPathComponent("release.json").path, contents: Data())
         XCTAssertEqual(
@@ -567,16 +862,24 @@ final class ModelCacheTests: XCTestCase {
     func testAnyProjectorInTheCacheCountsAsTheModelsVision() async throws {
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-proj-\(UUID().uuidString)")
         let snapshot = cache.appendingPathComponent("models--o--r/snapshots/abc")
-        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: snapshot.appendingPathComponent("notes"), withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: cache) }
-        for name in ["m-Q4.gguf", "mmproj-BF16.gguf"] {
-            FileManager.default.createFile(atPath: snapshot.appendingPathComponent(name).path, contents: Data())
-        }
+        FileManager.default.createFile(atPath: snapshot.appendingPathComponent("m-Q4.gguf").path, contents: Data())
+        FileManager.default.createFile(atPath: snapshot.appendingPathComponent("notes/mmproj.txt").path, contents: Data())
         let files = [
             HubFile(name: "m-Q4.gguf", bytes: 5_000),
+            HubFile(name: "notes/mmproj.txt", bytes: 50),
             HubFile(name: "mmproj-BF16.gguf", bytes: 900),
             HubFile(name: "mmproj-F16.gguf", bytes: 850),
         ]
+        // Non-GGUF or nested files named mmproj do not satisfy the root GGUF projector.
+        let missingProjector = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: false,
+            location: .init(path: cache.path, source: .llmenubar), listing: files
+        )
+        XCTAssertEqual(missingProjector.outcome, .fits(bytes: 850))
+
+        FileManager.default.createFile(atPath: snapshot.appendingPathComponent("mmproj-BF16.gguf").path, contents: Data())
         let report = await ModelStorageReport.assess(
             model: "o/r:Q4", languageOnly: false,
             location: .init(path: cache.path, source: .llmenubar), listing: files

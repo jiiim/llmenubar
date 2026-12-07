@@ -71,6 +71,158 @@ enum SplashModel {
         return header == Data("GGUF".utf8)
     }
 
+    /// The weight precision Splash assigns to a GGUF vision projector
+    /// (`install/upstream.py:read_projector`).
+    enum GGUFProjectorPrecision: String, Hashable, Sendable {
+        case bf16 = "BF16"
+        case f32 = "F32"
+        case f16 = "F16"
+        case q8_0 = "Q8_0"
+    }
+
+    private struct GGUFHeaderSummary {
+        let architecture: String?
+        let tensorTypes: Set<UInt32>?
+    }
+
+    private static func readGGUFHeader(atPath path: String, readTensors: Bool) -> GGUFHeaderSummary? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        guard let fileSize = (try? handle.seekToEnd()), fileSize >= 24 else { return nil }
+        guard (try? handle.seek(toOffset: 0)) != nil else { return nil }
+
+        func readExact(_ count: Int) -> Data? {
+            guard count >= 0, let data = try? handle.read(upToCount: count), data.count == count else { return nil }
+            return data
+        }
+        func readUInt32() -> UInt32? {
+            guard let data = readExact(4) else { return nil }
+            return data.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian }
+        }
+        func readUInt64() -> UInt64? {
+            guard let data = readExact(8) else { return nil }
+            return data.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).littleEndian }
+        }
+        func skipBytes(_ count: UInt64) -> Bool {
+            guard let current = try? handle.offset(),
+                  count <= fileSize - current,
+                  (try? handle.seek(toOffset: current + count)) != nil
+            else { return false }
+            return true
+        }
+        func scalarSize(_ type: UInt32) -> UInt64? {
+            switch type {
+            case 0, 1, 7: return 1
+            case 2, 3: return 2
+            case 4, 5, 6: return 4
+            case 10, 11, 12: return 8
+            default: return nil
+            }
+        }
+        func skipValue(_ type: UInt32, depth: Int = 0) -> Bool {
+            if let size = scalarSize(type) { return skipBytes(size) }
+            if type == 8 {
+                guard let length = readUInt64() else { return false }
+                return skipBytes(length)
+            }
+            if type == 9 {
+                guard depth < 4,
+                      let elementType = readUInt32(),
+                      let count = readUInt64(),
+                      count <= 1_000_000
+                else { return false }
+                if let size = scalarSize(elementType) {
+                    let (bytes, overflow) = count.multipliedReportingOverflow(by: size)
+                    return !overflow && skipBytes(bytes)
+                }
+                for _ in 0..<count {
+                    guard skipValue(elementType, depth: depth + 1) else { return false }
+                }
+                return true
+            }
+            return false
+        }
+
+        guard readExact(4) == Data("GGUF".utf8),
+              readUInt32() == 3,
+              let tensorCount = readUInt64(),
+              let keyCount = readUInt64(),
+              keyCount <= 16_384
+        else { return nil }
+
+        var architecture: String?
+        for _ in 0..<keyCount {
+            guard let keyLength = readUInt64() else { return nil }
+            let key: String?
+            if keyLength <= 1_024 {
+                guard let bytes = readExact(Int(keyLength)) else { return nil }
+                key = String(data: bytes, encoding: .utf8)
+            } else {
+                guard skipBytes(keyLength) else { return nil }
+                key = nil
+            }
+            guard let valueType = readUInt32() else { return nil }
+            if key == "general.architecture" {
+                guard valueType == 8,
+                      let valueLength = readUInt64(),
+                      valueLength <= 256,
+                      let bytes = readExact(Int(valueLength))
+                else { return nil }
+                architecture = String(data: bytes, encoding: .utf8)
+                if !readTensors {
+                    return GGUFHeaderSummary(architecture: architecture, tensorTypes: nil)
+                }
+                continue
+            }
+            guard skipValue(valueType) else { return nil }
+        }
+
+        guard readTensors else {
+            return GGUFHeaderSummary(architecture: architecture, tensorTypes: nil)
+        }
+        guard tensorCount <= 65_536 else { return nil }
+        var types: Set<UInt32> = []
+        for _ in 0..<tensorCount {
+            guard let nameLength = readUInt64(),
+                  skipBytes(nameLength),
+                  let nDims = readUInt32(),
+                  nDims <= 8,
+                  skipBytes(UInt64(nDims) * 8),
+                  let tensorType = readUInt32(),
+                  skipBytes(8)
+            else { return nil }
+            types.insert(tensorType)
+        }
+        return GGUFHeaderSummary(architecture: architecture, tensorTypes: types)
+    }
+
+    /// Reads `general.architecture` from a GGUF v3 file header without mapping
+    /// weight tensors. Nil when the file is not a readable GGUF v3 header or
+    /// omits the key.
+    static func ggufArchitecture(atPath path: String) -> String? {
+        readGGUFHeader(atPath: path, readTensors: false)?.architecture
+    }
+
+    /// Reads a GGUF v3 vision projector header and classifies its precision
+    /// identically to Splash 1.7.8 `install/upstream.py:read_projector`:
+    /// `general.architecture == "clip"`, at least one tensor, and every tensor
+    /// type in `{F32 (0), F16 (1), Q8_0 (8), BF16 (30)}`, yielding the first
+    /// present in `(Q8_0, F16, BF16, F32)`. Nil when unreadable or unusable.
+    static func ggufProjectorPrecision(atPath path: String) -> GGUFProjectorPrecision? {
+        guard let summary = readGGUFHeader(atPath: path, readTensors: true),
+              summary.architecture == "clip",
+              let types = summary.tensorTypes,
+              !types.isEmpty
+        else { return nil }
+        let supported: Set<UInt32> = [0, 1, 8, 30]
+        guard types.isSubset(of: supported) else { return nil }
+        if types.contains(8) { return .q8_0 }
+        if types.contains(1) { return .f16 }
+        if types.contains(30) { return .bf16 }
+        if types.contains(0) { return .f32 }
+        return nil
+    }
+
     enum LocalModelKind: Equatable, Sendable {
         case ggufFile
         case folder

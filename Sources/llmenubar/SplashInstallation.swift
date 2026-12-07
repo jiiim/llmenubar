@@ -95,12 +95,14 @@ enum SplashInstallation {
         if !trimmedSplash.isEmpty, !trimmedSplash.lowercased().hasSuffix(".app") {
             let expanded = ModelCache.absolute(trimmedSplash, home: home)
             if expanded.hasPrefix("/") {
-                let resolved = URL(fileURLWithPath: expanded).resolvingSymlinksInPath()
-                let root = resolved.deletingLastPathComponent()
-                let hasLauncher = FileManager.default.fileExists(atPath: root.appendingPathComponent("install/launcher.py").path)
-                let isPackaged = FileManager.default.fileExists(atPath: root.appendingPathComponent("release.json").path)
+                let resolved = resolvePath(expanded)
+                let root = splitParentAndName(resolved).parent
+                let launcherPath = root == "/" ? "/install/launcher.py" : "\(root)/install/launcher.py"
+                let releasePath = root == "/" ? "/release.json" : "\(root)/release.json"
+                let hasLauncher = FileManager.default.fileExists(atPath: launcherPath)
+                let isPackaged = FileManager.default.fileExists(atPath: releasePath)
                 if hasLauncher, !isPackaged {
-                    return root.appendingPathComponent("install/models").path
+                    return root == "/" ? "/install/models" : "\(root)/install/models"
                 }
             }
         }
@@ -147,7 +149,7 @@ enum SplashInstallation {
             draftRev = nil
         } else if PathText.isAbsolute(trimmedDraft) {
             let expanded = PathText.expandingTilde(trimmedDraft)
-            draft = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().path
+            draft = resolvePath(expanded)
             draftRev = nil
         } else {
             draft = trimmedDraft
@@ -168,8 +170,149 @@ enum SplashInstallation {
             items.append(pythonJSON(draftRev))
         }
         let encoded = "[\(items.joined(separator: ","))]"
-        let digest = SHA256.hash(data: Data(encoded.utf8)).map { String(format: "%02x", $0) }.joined()
-        return "\(modelsDirectory)/.selections/\(digest)"
+        return "\(modelsDirectory)/.selections/\(sha256Hex(encoded))"
+    }
+
+    private static func splitParentAndName(_ path: String) -> (parent: String, name: String) {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard let name = parts.last else { return ("/", "") }
+        let parent = parts.count > 1 ? "/" + parts.dropLast().joined(separator: "/") : "/"
+        return (parent, name)
+    }
+
+    private static func readSymlinkDestination(atPath path: String) -> String? {
+        var capacity = 1024
+        for _ in 0..<6 {
+            var buffer = [CChar](repeating: 0, count: capacity)
+            let length = path.withCString { readlink($0, &buffer, capacity) }
+            if length < 0 { return nil }
+            if length < capacity {
+                let bytes = buffer[0..<length].map { UInt8(bitPattern: $0) }
+                return String(decoding: bytes, as: UTF8.self)
+            }
+            capacity *= 2
+        }
+        return nil
+    }
+
+    private static func readDirectoryEntries(atPath folder: String) -> [String]? {
+        guard let directory = folder.withCString({ opendir($0) }) else { return nil }
+        defer { closedir(directory) }
+        var entries: [String] = []
+        while let entry = readdir(directory) {
+            let nameLength = Int(entry.pointee.d_namlen)
+            let name: String = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                pointer.withMemoryRebound(to: UInt8.self, capacity: nameLength) { bytes in
+                    String(decoding: UnsafeBufferPointer(start: bytes, count: nameLength), as: UTF8.self)
+                }
+            }
+            if name != ".", name != ".." {
+                entries.append(name)
+            }
+        }
+        return entries
+    }
+
+    /// Resolves symlinks along `path` the way Python's `Path(path).resolve()`
+    /// does, including existing parent prefixes (such as `/tmp` -> `/private/tmp`)
+    /// when later components do not exist yet. Unlike `URL.resolvingSymlinksInPath`,
+    /// this preserves `/private` on `/private/tmp` and `/private/var` and keeps
+    /// exact UTF-8 byte spellings without normalizing Unicode.
+    static func resolvePath(_ path: String) -> String {
+        let components = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var resolvedParts: [String] = []
+        var pending = Array(components.reversed())
+        var symlinksFollowed = 0
+
+        while let part = pending.popLast() {
+            if part == "." { continue }
+            if part == ".." {
+                if !resolvedParts.isEmpty { resolvedParts.removeLast() }
+                continue
+            }
+            let candidate = "/" + (resolvedParts + [part]).joined(separator: "/")
+            var linkStat = stat()
+            if lstat(candidate, &linkStat) == 0, (linkStat.st_mode & S_IFMT) == S_IFLNK {
+                symlinksFollowed += 1
+                if symlinksFollowed > 40 {
+                    resolvedParts.append(part)
+                    continue
+                }
+                if let destination = readSymlinkDestination(atPath: candidate) {
+                    if destination.hasPrefix("/") {
+                        resolvedParts.removeAll()
+                    }
+                    let targetParts = destination.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+                    pending.append(contentsOf: targetParts.reversed())
+                    continue
+                }
+            }
+            resolvedParts.append(part)
+        }
+        return "/" + resolvedParts.joined(separator: "/")
+    }
+
+    /// The `refs/splash/<owner>` folder names Splash 1.7.8 uses for pins of
+    /// `installationLink` (`install/hub.py:pin_owners`): the SHA-256 of the
+    /// resolved path with each component spelled as its parent directory lists
+    /// it, plus the SHA-256 of the resolved parent with the link's own name.
+    static func pinOwners(for installationLink: String) -> [String] {
+        let (rawParent, name) = splitParentAndName(installationLink)
+        let parent = resolvePath(rawParent)
+        let earlier = parent == "/" ? "/\(name)" : "\(parent)/\(name)"
+
+        var listed = "/"
+        for component in earlier.split(separator: "/", omittingEmptySubsequences: true).map(String.init) {
+            let entry = listedEntry(in: listed, named: component)
+            listed = listed == "/" ? "/\(entry)" : "\(listed)/\(entry)"
+        }
+
+        let primaryHash = sha256Hex(listed)
+        let earlierHash = sha256Hex(earlier)
+        return primaryHash == earlierHash ? [primaryHash] : [primaryHash, earlierHash]
+    }
+
+    private static func listedEntry(in folder: String, named name: String) -> String {
+        guard let names = readDirectoryEntries(atPath: folder) else { return name }
+        // Compare exact UTF-8 bytes (matching Python's `name in os.listdir(folder)`),
+        // not Swift's Unicode-canonical String equality, so NFC/NFD spellings fall
+        // through to the inode match and adopt the directory's listed spelling.
+        if names.contains(where: { $0.utf8.elementsEqual(name.utf8) }) { return name }
+        let targetPath = folder == "/" ? "/\(name)" : "\(folder)/\(name)"
+        var targetStat = stat()
+        guard lstat(targetPath, &targetStat) == 0 else { return name }
+        for candidate in names {
+            let candidatePath = folder == "/" ? "/\(candidate)" : "\(folder)/\(candidate)"
+            var candidateStat = stat()
+            if lstat(candidatePath, &candidateStat) == 0,
+               candidateStat.st_dev == targetStat.st_dev,
+               candidateStat.st_ino == targetStat.st_ino {
+                return candidate
+            }
+        }
+        return name
+    }
+
+    /// Commits of `repository` recorded in `<installationLink>/model.json`
+    /// (`sources.target` / `sources.draft`), read even when the assembly itself
+    /// is damaged so Splash can rebuild it offline (`install/hub.py:_cached_commits`).
+    static func recordedSourceCommits(of repository: String, at installationLink: String) -> [String] {
+        let manifestPath = (installationLink as NSString).appendingPathComponent("model.json")
+        guard let data = FileManager.default.contents(atPath: manifestPath),
+              let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sources = record["sources"] as? [String: Any]
+        else { return [] }
+        var commits: [String] = []
+        for key in ["target", "draft"] {
+            if let source = sources[key] as? [String: Any],
+               (source["repo"] as? String) == repository,
+               let revision = source["revision"] as? String,
+               ModelCache.isCommitHash(revision) {
+                let lowered = revision.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !commits.contains(lowered) { commits.append(lowered) }
+            }
+        }
+        return commits
     }
 
     /// Whether `link` resolves to a Splash assembly whose `model.json` is
@@ -203,6 +346,10 @@ enum SplashInstallation {
             }
         }
         return true
+    }
+
+    private static func sha256Hex(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Encodes a string or nil the way Python's `json.dumps(..., separators=(",", ":"))`
