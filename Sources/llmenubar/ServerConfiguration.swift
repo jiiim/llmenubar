@@ -15,6 +15,9 @@ final class ServerConfiguration {
     private var values = Config()
     private let defaults: UserDefaults
     private let secrets: SecretStore
+    /// Turns the settings into what the preferences file holds. A test swaps it
+    /// for one that fails.
+    private let encode: (Config) throws -> Data
     /// Secrets the keychain would not give back at load. They are left alone
     /// at save while the draft holds nothing for them, so a refused prompt
     /// cannot wipe a stored value.
@@ -28,9 +31,14 @@ final class ServerConfiguration {
     private(set) var familyMemory = ModelFamilyMemory()
     private let log = OSLog(subsystem: "com.jiiim.llmenubar", category: "config")
 
-    init(defaults: UserDefaults = .standard, secrets: SecretStore = SecretStores.standard()) {
+    init(
+        defaults: UserDefaults = .standard,
+        secrets: SecretStore = SecretStores.standard(),
+        encode: @escaping (Config) throws -> Data = { try JSONEncoder().encode($0) }
+    ) {
         self.defaults = defaults
         self.secrets = secrets
+        self.encode = encode
         showsPerformanceInMenuBar = defaults.bool(forKey: Self.performanceDisplayKey)
         keepsAwakeWhileRunning = defaults.bool(forKey: Self.keepAwakeKey)
         // Default-on, read rather than registered: `register(defaults:)` writes
@@ -345,14 +353,20 @@ final class ServerConfiguration {
     }
 
     /// Writes the preferences without the secrets and the secrets to the
-    /// keychain. Returns what went wrong with the keychain, if anything.
+    /// keychain. Returns what went wrong, if anything: the keychain refusing a
+    /// secret, or the settings not encoding, in which case no secret is written.
     @discardableResult
     private func persistConfig() -> String? {
         var stored = values
         stored.apiKey = ""
         stored.huggingFaceToken = ""
-        if let data = try? JSONEncoder().encode(stored) {
-            defaults.set(data, forKey: Self.configKey)
+        do {
+            defaults.set(try encode(stored), forKey: Self.configKey)
+        } catch {
+            // Nothing was saved, so no secret is written either: a keychain
+            // that moved ahead of the preferences would disagree with them.
+            os_log(.error, log: log, "encoding the settings failed: %{public}@", error.localizedDescription)
+            return "Settings could not be saved."
         }
         var failures: [String] = []
         for secret in Secret.allCases {

@@ -359,6 +359,23 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.snapshot().huggingFaceModel, "a/b:Q4", "the rest of setup still applies")
     }
 
+    func testASettingsEncodingFailureIsReportedAndWritesNothing() throws {
+        struct EncodingFailure: Error {}
+        let defaults = try makeDefaults()
+        let secrets = MemorySecretStore()
+        let configuration = ServerConfiguration(
+            defaults: defaults, secrets: secrets, encode: { _ in throw EncodingFailure() }
+        )
+        var config = ServerConfiguration.Config()
+        config.apiKey = "llm-key"
+        config.huggingFaceModel = "a/b"
+        configuration.replace(with: config)
+
+        XCTAssertEqual(configuration.save(), "Settings could not be saved.")
+        XCTAssertNil(defaults.data(forKey: "llmenubar.config"))
+        XCTAssertNil(try secrets.read(.apiKey), "no secret is stored when the settings are not")
+    }
+
     func testSetupReportsNothingWhenEverythingWasSaved() throws {
         let configuration = ServerConfiguration(defaults: try makeDefaults(), secrets: MemorySecretStore())
         XCTAssertNil(configuration.completeInitialSetup(
