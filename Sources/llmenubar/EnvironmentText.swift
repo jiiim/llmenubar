@@ -5,7 +5,8 @@ import Foundation
 
 /// The extra environment variables for Splash, written one `NAME=VALUE` to a
 /// line, such as `SPLASH_CRASH_TRACE=1`. The value is everything after the
-/// first `=`, taken literally: there is no quoting to get wrong.
+/// first `=`, with the spaces around it trimmed, and otherwise as written:
+/// there is no quoting to get wrong.
 enum EnvironmentText {
     struct Assignment: Equatable {
         let name: String
