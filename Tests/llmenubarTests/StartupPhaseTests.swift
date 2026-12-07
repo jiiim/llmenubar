@@ -258,3 +258,46 @@ final class StartupPhaseManagerTests: XCTestCase {
         XCTAssertNil(download.totalBytes)
     }
 }
+
+/// The loop adapter's download is not the model's, and the line says which.
+final class LoopAdapterProgressTests: XCTestCase {
+    private func config(adapter: String = "RadixArk/looped:mlx/default_t3", log: String) throws -> ServerConfiguration.Config {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmenubar-adapter-progress-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("engine.log")
+        try Data(("=== llmenubar launch 2026-12-04 02:00:00 ===\nargv: serve\n---\n" + log).utf8).write(to: file)
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.loopAdapterPath = adapter
+        config.logPath = file.path
+        config.modelCacheDirectory = directory.appendingPathComponent("hub").path
+        return config
+    }
+
+    func testTheAdaptersRepositoryIsCalledTheLoopAdapter() throws {
+        let adapter = try config(log: "Downloading RadixArk/looped: 0.01 of 0.02 GB (50%)\n")
+        let phase = StartupProgressMonitor.sample(configuration: adapter, began: Date())
+        XCTAssertEqual(phase.statusText, "Downloading loop adapter: 50%…")
+
+        let intro = try config(log: "Fetching 2 file(s), 0.02 GB, from RadixArk/looped@abc123; cached files are reused.\n")
+        XCTAssertEqual(StartupProgressMonitor.sample(configuration: intro, began: Date()).statusText, "Downloading loop adapter (0.0 GB)…")
+    }
+
+    func testTheModelsRepositoryIsStillCalledTheModel() throws {
+        let model = try config(log: "Downloading unsloth/Qwen4-35B-A3B-GGUF: 10.00 of 36.09 GB (27%)\n")
+        XCTAssertEqual(StartupProgressMonitor.sample(configuration: model, began: Date()).statusText, "Downloading model: 27% (10 of 36 GB)…")
+        let noAdapter = try config(adapter: "", log: "Downloading RadixArk/looped: 0.01 of 0.02 GB (50%)\n")
+        XCTAssertEqual(StartupProgressMonitor.sample(configuration: noAdapter, began: Date()).statusText, "Downloading model: 50%…")
+    }
+
+    func testTheNameIsMatchedWithoutRegardToCaseAndNeverForTheModelsOwnRepository() throws {
+        var config = try config(log: "")
+        XCTAssertTrue(StartupProgressMonitor.isLoopAdapterRepository("radixark/LOOPED", in: config))
+        XCTAssertFalse(StartupProgressMonitor.isLoopAdapterRepository("RadixArk/other", in: config))
+        XCTAssertFalse(StartupProgressMonitor.isLoopAdapterRepository(nil, in: config))
+        config.huggingFaceModel = "RadixArk/looped:Q4"
+        XCTAssertFalse(StartupProgressMonitor.isLoopAdapterRepository("RadixArk/looped", in: config), "the model's own repository is the model")
+    }
+}

@@ -37,6 +37,10 @@ final class StartupProgressMonitor {
     }
     nonisolated static func sample(configuration: ServerConfiguration.Config, began: Date) -> StartupPhase {
         var phase = StartupPhase.detect(logTail: ServerLogDiagnostics.logTail(logPath: configuration.logPath))
+        if var download = phase.download, isLoopAdapterRepository(download.repository, in: configuration) {
+            download.isLoopAdapter = true
+            phase = .downloading(download)
+        }
         // Splash 1.7.6 logs the bytes of the transfer itself, a line at each
         // tenth and at least every 30 seconds; they are the figure. An older
         // Splash logs none, and the cache folder's bytes stand in.
@@ -47,5 +51,17 @@ final class StartupProgressMonitor {
             phase = .downloading(download)
         }
         return phase
+    }
+
+    /// Whether `repository` is the repository of the configured loop adapter,
+    /// and not also the model's. Hub names are not case-sensitive.
+    nonisolated static func isLoopAdapterRepository(_ repository: String?, in configuration: ServerConfiguration.Config) -> Bool {
+        guard let repository = repository?.lowercased(),
+              let adapter = SplashOptionValues.hubLoopAdapter(configuration.loopAdapterPath),
+              adapter.repository.lowercased() == repository else { return false }
+        let modelRepository = configuration.huggingFaceModel
+            .split(separator: ":", maxSplits: 1).first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return modelRepository != repository
     }
 }

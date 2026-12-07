@@ -24,6 +24,14 @@ enum StartupPhase: Equatable, Sendable {
         /// The percentage Splash logged, which its gigabyte figures, rounded
         /// to two decimals, can give a point off.
         var loggedPercent: Int?
+        /// Whether the repository is the configured loop adapter's, a download
+        /// of some 24 MB that is not the model. Set where the configuration is
+        /// at hand (`StartupProgressMonitor.sample`); the log names only the
+        /// repository.
+        var isLoopAdapter = false
+
+        /// What the status line calls what is being fetched.
+        var subject: String { isLoopAdapter ? "loop adapter" : "model" }
 
         /// 1 to 100, once some of it has arrived.
         var percent: Int? {
@@ -42,7 +50,8 @@ enum StartupPhase: Equatable, Sendable {
 
     var isDownloading: Bool { download != nil }
 
-    /// `Downloading model: 41% (9 of 22 GB)…`, or nil for a phase with no
+    /// `Downloading model: 41% (9 of 22 GB)…` (`loop adapter` for the adapter's
+    /// repository), or nil for a phase with no
     /// wording of its own.
     var statusText: String? {
         guard let download else { return nil }
@@ -50,15 +59,16 @@ enum StartupPhase: Equatable, Sendable {
             let value = Double(bytes) / 1e9
             return value >= 10 ? String(Int(value.rounded())) : String(format: "%.1f", value)
         }
-        guard let total = download.totalBytes else { return "Downloading model…" }
+        let subject = download.subject
+        guard let total = download.totalBytes else { return "Downloading \(subject)…" }
         if let percent = download.percent {
             // Under 0.05 GB the sizes read 0.0 of 0.0.
             if let received = download.receivedBytes, total >= 50_000_000 {
-                return "Downloading model: \(percent)% (\(gigabytes(received)) of \(gigabytes(total)) GB)…"
+                return "Downloading \(subject): \(percent)% (\(gigabytes(received)) of \(gigabytes(total)) GB)…"
             }
-            return "Downloading model: \(percent)%…"
+            return "Downloading \(subject): \(percent)%…"
         }
-        return "Downloading model (\(gigabytes(total)) GB)…"
+        return "Downloading \(subject) (\(gigabytes(total)) GB)…"
     }
 
     private static let launchMarker = "=== llmenubar launch"
