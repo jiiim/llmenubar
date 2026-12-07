@@ -29,6 +29,13 @@ enum HubTokenCheck {
         !token.isEmpty && token.unicodeScalars.allSatisfy { $0.value > 32 && $0.value < 127 }
     }
 
+    /// Whether the field should ask Hugging Face about `token`. Never while
+    /// Work offline is on: the setting means the app makes no request of its
+    /// own to the network, and a token is not a reason to make an exception.
+    static func shouldCheck(token: String, offline: Bool) -> Bool {
+        !offline && isSendable(token.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     static func request(token: String) -> URLRequest? {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isSendable(token) else { return nil }
@@ -72,6 +79,8 @@ enum HubTokenCheck {
 /// A line that starts out empty would never appear, and so would never run.
 struct HubTokenField<Field: View>: View {
     let token: String
+    /// Work offline is on: the token is not sent anywhere to be checked.
+    var offline = false
     @ViewBuilder let field: () -> Field
 
     @State private var shown: (token: String, status: HubTokenStatus)?
@@ -95,9 +104,9 @@ struct HubTokenField<Field: View>: View {
                 }
             }
         }
-        .task(id: token) {
+        .task(id: TokenCheckKey(token: token, offline: offline)) {
             let value = token
-            guard HubTokenCheck.isSendable(value.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            guard HubTokenCheck.shouldCheck(token: value, offline: offline) else {
                 shown = nil
                 return
             }
@@ -108,4 +117,11 @@ struct HubTokenField<Field: View>: View {
             shown = (value, status)
         }
     }
+}
+
+/// What the token field's check depends on: the token, and whether the app
+/// may use the network.
+private struct TokenCheckKey: Equatable {
+    let token: String
+    let offline: Bool
 }

@@ -33,6 +33,18 @@ final class HuggingFaceTokenTests: XCTestCase {
 
     // MARK: Stores
 
+    func testTheTokenIsNotCheckedWhileWorkingOffline() {
+        XCTAssertTrue(HubTokenCheck.shouldCheck(token: "hf_abc123", offline: false))
+        XCTAssertFalse(HubTokenCheck.shouldCheck(token: "hf_abc123", offline: true))
+        XCTAssertTrue(HubTokenCheck.shouldCheck(token: " hf_abc123\n", offline: false), "trimmed, as the request does")
+    }
+
+    func testNothingIsCheckedForATokenThatCannotBeSent() {
+        XCTAssertFalse(HubTokenCheck.shouldCheck(token: "", offline: false))
+        XCTAssertFalse(HubTokenCheck.shouldCheck(token: "two words", offline: false))
+        XCTAssertFalse(HubTokenCheck.shouldCheck(token: "tøken", offline: false))
+    }
+
     func testTheMemoryStoreKeepsAValueAndAnEmptyOneRemovesIt() throws {
         let store = MemorySecretStore()
         XCTAssertNil(try store.read(.apiKey))

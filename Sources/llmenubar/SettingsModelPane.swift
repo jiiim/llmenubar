@@ -59,7 +59,7 @@ extension SettingsView {
                         prompt: "Default branch",
                         note: "A branch, tag or commit of the repository."
                     )
-                    HubTokenField(token: draft.huggingFaceToken) {
+                    HubTokenField(token: draft.huggingFaceToken, offline: draft.offline) {
                         secretRow(
                             "Access token",
                             text: $editor.draft.huggingFaceToken,
