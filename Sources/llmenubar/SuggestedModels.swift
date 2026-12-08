@@ -170,7 +170,7 @@ struct ModelSuggestionsMenu: View {
                     // Under a heading rather than greyed out: they can still
                     // be picked.
                     if !quants.larger.isEmpty {
-                        Section("Needs more than this Mac's \(memory) GB") {
+                        Section("Tight or too big for this Mac's \(memory) GB") {
                             buttons(for: quants.larger, of: suggestion)
                         }
                     }
