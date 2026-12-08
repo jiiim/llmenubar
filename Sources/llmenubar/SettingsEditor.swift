@@ -161,7 +161,8 @@ final class SettingsEditor: ObservableObject {
         case .chatTemplate: draft.chatTemplatePath = stored
         case .cacheDirectory: draft.cacheDirectory = stored
         case .logDirectory:
-            draft.logPath = PathText.storingFile(directory: stored, name: logNameText)
+            let fileName = fileNameError() == nil ? logNameText : PathText.fileName(of: draft.logPath)
+            draft.logPath = PathText.storingFile(directory: stored, name: fileName)
         }
         if field != .cacheDirectory, field != .logDirectory {
             requestDerivedRefresh()

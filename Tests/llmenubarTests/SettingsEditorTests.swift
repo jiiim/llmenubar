@@ -86,4 +86,25 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertEqual(server.configurationSnapshot().maxContext, "")
         XCTAssertTrue(editor.statusNoticeIsFailure)
     }
+
+    func testChoosingLogFolderWithRejectedFileNameKeepsLastUsableName() {
+        let server = manager()
+        let editor = SettingsEditor(server: server, inspect: { _ in .uninspected })
+        editor.draft.logPath = "/tmp/old/engine.log"
+        editor.logNameText = "bad/name"
+        editor.logNameDidChange()
+        XCTAssertNotNil(editor.fileNameError())
+        XCTAssertEqual(editor.draft.logPath, "/tmp/old/engine.log")
+
+        editor.applyPickedPath(.logDirectory, path: "/tmp/new")
+        XCTAssertEqual(editor.draft.logPath, "/tmp/new/engine.log", "keeps the last usable file name")
+
+        editor.logNameText = ".."
+        editor.applyPickedPath(.logDirectory, path: "/tmp/newer")
+        XCTAssertEqual(editor.draft.logPath, "/tmp/newer/engine.log")
+
+        editor.logNameText = "custom.log"
+        editor.applyPickedPath(.logDirectory, path: "/tmp/newest")
+        XCTAssertEqual(editor.draft.logPath, "/tmp/newest/custom.log")
+    }
 }
