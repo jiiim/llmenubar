@@ -72,14 +72,6 @@ extension ServerStatus {
 
 // MARK: - Menu-bar item
 
-/// Where the status item first appears.
-///
-/// With no saved position, macOS puts a new item at the left end of the status
-/// area. On a narrow or crowded menu bar that is under the active app's menus,
-/// so a first launch can show no icon at all. The saved position is the
-/// distance from the right edge of the menu bar, which the user changes by
-/// dragging the item with Command held; an item given a small distance starts
-/// beside the clock, where it is always visible.
 /// How the status item looks while the server is not running.
 enum StatusItemAppearance {
     /// How opaque the logo is while the server is stopped, from 0 (gone) to 1
@@ -88,6 +80,14 @@ enum StatusItemAppearance {
     static let dimmedAlpha: CGFloat = 0.6
 }
 
+/// Where the status item first appears.
+///
+/// With no saved position, macOS puts a new item at the left end of the status
+/// area. On a narrow or crowded menu bar that is under the active app's menus,
+/// so a first launch can show no icon at all. The saved position is the
+/// distance from the right edge of the menu bar, which the user changes by
+/// dragging the item with Command held; an item given a small distance starts
+/// beside the clock, where it is always visible.
 enum StatusItemPlacement {
     static let autosaveName = "LLMenuBar"
     static let initialDistanceFromRight: CGFloat = 150
