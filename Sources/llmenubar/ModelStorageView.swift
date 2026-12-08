@@ -9,6 +9,9 @@ import SwiftUI
 /// (`ModelDownloadStatusView`). Shared by the setup window and the Model pane,
 /// which add the buttons that change the folder.
 struct ModelStorageView: View {
+    /// The Hugging Face model in the field: a change reads the free space again,
+    /// as its download status is checked again.
+    let model: String
     /// The folder chosen in LLMenuBar; blank for Hugging Face's own setting.
     let setting: String
     /// The environment setting's lines, which may set the cache too.
@@ -49,7 +52,7 @@ struct ModelStorageView: View {
 
             freeSpaceLine
         }
-        .task(id: location.path) {
+        .task(id: [location.path, model]) {
             let path = location.path
             let bytes = await Task.detached(priority: .utility) { ModelCache.freeBytes(at: path) }.value
             guard !Task.isCancelled else { return }

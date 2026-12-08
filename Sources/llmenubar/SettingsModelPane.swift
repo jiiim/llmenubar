@@ -134,6 +134,7 @@ extension SettingsView {
             if draft.modelSource == .huggingFace {
                 Section("Download location") {
                     ModelStorageView(
+                        model: draft.huggingFaceModel,
                         setting: draft.modelCacheDirectory,
                         environmentText: draft.environment
                     )

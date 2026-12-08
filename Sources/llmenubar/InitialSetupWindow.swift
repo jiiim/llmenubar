@@ -549,6 +549,7 @@ struct InitialSetupView: View {
                     Text("Download location")
                         .fontWeight(.medium)
                     ModelStorageView(
+                        model: huggingFaceModel,
                         setting: modelCacheDirectory,
                         environmentText: ""
                     )
