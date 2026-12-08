@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import AppKit
+import os.log
 
 /// Draws the app's mark from `LogoArtwork`, which holds the geometry.
 ///
@@ -14,14 +15,24 @@ enum LogoMark {
     static var gridWidth: CGFloat { LogoArtwork.gridWidth }
     static var gridHeight: CGFloat { LogoArtwork.gridHeight }
 
+    private static let log = OSLog(subsystem: "com.jiiim.llmenubar", category: "logo")
+
     /// The outlines in grid units, y down, one path per subpath. Reads the
     /// absolute `M`, `H`, `V`, `L`, `A` and `Z` commands the path data uses.
     /// An arc is circular: its radius is the first number, the rotation is
     /// ignored, and the flags and end point follow the SVG rules.
-    static func gridPaths(from data: String = pathData) -> [CGPath] {
+    static func gridPaths(
+        from data: String = pathData,
+        onDiagnostic: ((String) -> Void)? = nil
+    ) -> [CGPath] {
         var paths: [CGPath] = []
         var current: CGMutablePath?
         var point = CGPoint.zero
+
+        func report(_ message: String) {
+            os_log(.error, log: log, "%{public}@", message)
+            onDiagnostic?(message)
+        }
 
         func finishSubpath() {
             if let current { paths.append(current) }
@@ -31,27 +42,85 @@ enum LogoMark {
         func apply(_ command: Character, _ n: [CGFloat]) {
             switch command {
             case "M":
+                guard n.count >= 2 else {
+                    report("logo path command 'M' expected at least 2 numbers, got \(n.count)")
+                    return
+                }
                 finishSubpath()
                 point = CGPoint(x: n[0], y: n[1])
                 let path = CGMutablePath()
                 path.move(to: point)
                 current = path
-            case "H":
-                point.x = n[0]; current?.addLine(to: point)
-            case "V":
-                point.y = n[0]; current?.addLine(to: point)
-            case "L":
-                point = CGPoint(x: n[0], y: n[1]); current?.addLine(to: point)
-            case "A":
-                let end = CGPoint(x: n[5], y: n[6])
-                if let current {
-                    addArc(to: current, from: point, end: end, radius: n[0], largeArc: n[3] != 0, sweep: n[4] != 0)
+                var index = 2
+                while index + 1 < n.count {
+                    point = CGPoint(x: n[index], y: n[index + 1])
+                    current?.addLine(to: point)
+                    index += 2
                 }
-                point = end
+                if index != n.count {
+                    report("logo path command 'M' had a trailing number")
+                }
+            case "H":
+                guard !n.isEmpty else {
+                    report("logo path command 'H' expected at least 1 number, got 0")
+                    return
+                }
+                for x in n {
+                    point.x = x
+                    current?.addLine(to: point)
+                }
+            case "V":
+                guard !n.isEmpty else {
+                    report("logo path command 'V' expected at least 1 number, got 0")
+                    return
+                }
+                for y in n {
+                    point.y = y
+                    current?.addLine(to: point)
+                }
+            case "L":
+                guard n.count >= 2 else {
+                    report("logo path command 'L' expected pairs of numbers, got \(n.count)")
+                    return
+                }
+                var index = 0
+                while index + 1 < n.count {
+                    point = CGPoint(x: n[index], y: n[index + 1])
+                    current?.addLine(to: point)
+                    index += 2
+                }
+                if index != n.count {
+                    report("logo path command 'L' had a trailing number")
+                }
+            case "A":
+                guard n.count >= 7 else {
+                    report("logo path command 'A' expected 7-number arcs, got \(n.count)")
+                    return
+                }
+                var index = 0
+                while index + 6 < n.count {
+                    let end = CGPoint(x: n[index + 5], y: n[index + 6])
+                    if let current {
+                        addArc(
+                            to: current,
+                            from: point,
+                            end: end,
+                            radius: n[index],
+                            largeArc: n[index + 3] != 0,
+                            sweep: n[index + 4] != 0
+                        )
+                    }
+                    point = end
+                    index += 7
+                }
+                if index != n.count {
+                    report("logo path command 'A' had \(n.count - index) trailing number(s)")
+                }
             case "Z":
                 current?.closeSubpath()
                 finishSubpath()
-            default: break
+            default:
+                report("unsupported logo path command '\(command)'")
             }
         }
 
@@ -71,7 +140,7 @@ enum LogoMark {
                 finishNumber()
                 finishCommand()
                 command = character
-            } else if character == " " || character == "\n" || character == "," {
+            } else if character.isWhitespace || character == "," {
                 finishNumber()
             } else {
                 token.append(character)

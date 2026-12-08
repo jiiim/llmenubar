@@ -83,6 +83,38 @@ final class LogoMarkTests: XCTestCase {
         XCTAssertLessThan(LogoArtwork.iconHeightFraction, 0.8)
     }
 
+    func testThePlaceholderPathParsesWithoutDiagnostics() {
+        var diagnostics: [String] = []
+        let paths = LogoMark.gridPaths(from: "M0 0 H1 V1 H0 Z") { diagnostics.append($0) }
+        XCTAssertEqual(diagnostics, [])
+        XCTAssertEqual(paths.count, 1)
+        assertEqual(paths[0].boundingBoxOfPath, CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    func testAMultiPairLineCommandDrawsEverySegment() {
+        var diagnostics: [String] = []
+        let paths = LogoMark.gridPaths(from: "M0 0 L2 0 2 3 0 3 Z") { diagnostics.append($0) }
+        XCTAssertEqual(diagnostics, [])
+        XCTAssertEqual(paths.count, 1)
+        assertEqual(paths[0].boundingBoxOfPath, CGRect(x: 0, y: 0, width: 2, height: 3))
+        XCTAssertTrue(paths[0].contains(CGPoint(x: 1, y: 2)))
+    }
+
+    func testTooFewNumbersAreDiagnosedWithoutTrapping() {
+        var diagnostics: [String] = []
+        let paths = LogoMark.gridPaths(from: "M1 H V L2 A1 2 3 Z") { diagnostics.append($0) }
+        XCTAssertTrue(paths.isEmpty)
+        XCTAssertEqual(diagnostics.count, 5, "each short command reports a diagnostic")
+    }
+
+    func testALowercaseCommandIsDiagnosedAsUnsupported() {
+        var diagnostics: [String] = []
+        let paths = LogoMark.gridPaths(from: "M0 0 l1 1 H2 V2 H0 Z") { diagnostics.append($0) }
+        XCTAssertEqual(paths.count, 1)
+        XCTAssertEqual(diagnostics.count, 1)
+        XCTAssertTrue(diagnostics[0].contains("'l'"))
+    }
+
     func testDimmingLeavesTheLogoVisibleButClearlyLighter() {
         XCTAssertGreaterThan(StatusItemAppearance.dimmedAlpha, 0.5)
         XCTAssertLessThan(StatusItemAppearance.dimmedAlpha, 1)
