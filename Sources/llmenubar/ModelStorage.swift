@@ -390,9 +390,19 @@ struct ModelStorageReport: Equatable, Sendable {
 
     /// With no free-space reading (the volume is not mounted) nothing can be said
     /// about fitting; the view says the disk is not connected.
+    /// Overflow-safe sum of file sizes, clamped to `Int64.max`.
+    static func clampedSum(_ sizes: [Int64]) -> Int64 {
+        sizes.reduce(Int64(0)) { total, size in
+            let (sum, overflow) = total.addingReportingOverflow(max(0, size))
+            return overflow ? .max : sum
+        }
+    }
+
     static func outcome(neededBytes: Int64, freeBytes: Int64?) -> Outcome {
         guard let freeBytes else { return .unknown }
-        return freeBytes >= neededBytes + slackBytes ? .fits(bytes: neededBytes) : .wontFit(bytes: neededBytes)
+        let (required, overflow) = neededBytes.addingReportingOverflow(slackBytes)
+        if overflow { return .wontFit(bytes: neededBytes) }
+        return freeBytes >= required ? .fits(bytes: neededBytes) : .wontFit(bytes: neededBytes)
     }
 
     /// Work out what `model` needs beyond what the cache at `location` holds.
@@ -447,7 +457,7 @@ struct ModelStorageReport: Equatable, Sendable {
         guard sizes.count == missing.count else {
             return ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
         }
-        let bytes = sizes.reduce(0, +)
+        let bytes = clampedSum(sizes)
         return ModelStorageReport(location: location, freeBytes: free, outcome: outcome(neededBytes: bytes, freeBytes: free))
     }
 

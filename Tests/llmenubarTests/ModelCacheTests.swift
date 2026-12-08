@@ -1056,6 +1056,26 @@ final class ModelCacheSettingTests: XCTestCase {
         XCTAssertEqual(HubModelFiles.decode(json), [HubFile(name: "a.gguf", bytes: nil), HubFile(name: "b.gguf", bytes: 7)])
     }
 
+    func testByteSumsNearInt64MaxClampInsteadOfTrapping() async {
+        XCTAssertEqual(ModelStorageReport.clampedSum([Int64.max - 10, 100]), Int64.max)
+        XCTAssertEqual(ModelStorageReport.clampedSum([Int64.max, Int64.max]), Int64.max)
+        XCTAssertEqual(
+            ModelStorageReport.outcome(neededBytes: Int64.max - 10, freeBytes: Int64.max),
+            .wontFit(bytes: Int64.max - 10),
+            "no room for slack when neededBytes + slackBytes overflows"
+        )
+        let files = [
+            HubFile(name: "m-Q4-00001-of-00002.gguf", bytes: Int64.max - 10),
+            HubFile(name: "m-Q4-00002-of-00002.gguf", bytes: 100),
+        ]
+        let report = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true,
+            location: .init(path: NSTemporaryDirectory() + "llmenubar-overflow-\(UUID().uuidString)", source: .llmenubar),
+            listing: files
+        )
+        XCTAssertEqual(report.outcome, .wontFit(bytes: Int64.max))
+    }
+
     func testFreeSpaceIsNeverMoreThanTheVolumeReportsAsPlainlyAvailable() throws {
         // The volume's free space moves while the suite runs, so read it before
         // and after and compare with the larger reading.
