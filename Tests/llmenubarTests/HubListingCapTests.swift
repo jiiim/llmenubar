@@ -57,31 +57,48 @@ final class HubListingCapTests: XCTestCase {
         XCTAssertNil(data)
     }
 
-    /// Declares a listing over the cap and then sends nothing, so only a
-    /// cancelled request ever stops it.
+    /// Sends a listing that is over the cap, as it declares or without saying,
+    /// and never finishes, so only a cancelled request ever stops it.
     final class StalledProtocol: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var declaresLength = true
         nonisolated(unsafe) static var stopped: XCTestExpectation?
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func startLoading() {
-            let headers = ["Content-Length": String(HubModelFiles.maximumListingBytes + 1)]
+            let size = HubModelFiles.maximumListingBytes + 1
+            let headers = Self.declaresLength ? ["Content-Length": String(size)] : [:]
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data(repeating: 0x20, count: 1_024))
+            // A declared length is refused before the body; an undeclared one
+            // only once more than the cap has arrived.
+            client?.urlProtocol(self, didLoad: Data(repeating: 0x20, count: Self.declaresLength ? 1_024 : size))
         }
         override func stopLoading() { Self.stopped?.fulfill() }
     }
 
-    func testARefusedResponseIsCancelled() async {
+    private func assertRefusedAndCancelled(declaresLength: Bool) async {
         let stopped = expectation(description: "the request is stopped")
         stopped.assertForOverFulfill = false
+        StalledProtocol.declaresLength = declaresLength
         StalledProtocol.stopped = stopped
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StalledProtocol.self]
         let session = URLSession(configuration: configuration)
+        defer {
+            StalledProtocol.stopped = nil
+            session.invalidateAndCancel()
+        }
         let request = URLRequest(url: URL(string: "https://huggingface.co/api/models/a/b/revision/main?blobs=true")!)
         let result = await HubModelFiles.boundedData(for: request, using: session)
         XCTAssertNil(result)
         await fulfillment(of: [stopped], timeout: 5)
+    }
+
+    func testAResponseRefusedByItsDeclaredLengthIsCancelled() async {
+        await assertRefusedAndCancelled(declaresLength: true)
+    }
+
+    func testAResponseStoppedAtTheCapIsCancelled() async {
+        await assertRefusedAndCancelled(declaresLength: false)
     }
 }
