@@ -8,7 +8,10 @@ import SwiftUI
 struct SuggestedQuant: Equatable, Identifiable, Sendable {
     let variant: String
     /// What the quant holds in memory, in GiB: its GGUF files on Hugging Face,
-    /// less the PLE table that Splash reads from the SSD.
+    /// less the PLE table that Splash reads from the SSD. Only Qwen4 and Flash
+    /// Next have the table, and its size differs by quant, from 10.7 to 20.3
+    /// GiB in Qwen4's. Routed experts are counted, though Splash can read
+    /// those from the SSD too where memory is short.
     let heldGiB: Double
 
     init(_ variant: String, _ heldGiB: Double) {
