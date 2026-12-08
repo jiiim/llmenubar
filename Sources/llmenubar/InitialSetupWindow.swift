@@ -549,12 +549,8 @@ struct InitialSetupView: View {
                     Text("Download location")
                         .fontWeight(.medium)
                     ModelStorageView(
-                        model: huggingFaceModel,
-                        languageOnly: false,
                         setting: modelCacheDirectory,
-                        environmentText: "",
-                        token: huggingFaceToken,
-                        showsOutcome: false
+                        environmentText: ""
                     )
                     HStack {
                         Button("Choose Folder…") {

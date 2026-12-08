@@ -6,35 +6,19 @@ import SwiftUI
 
 /// Where a Hugging Face model downloads to and the space there. Whether a model
 /// is downloaded, or fits, is said beside the model's own field
-/// (`ModelDownloadStatusView`); `showsOutcome` adds it here for a caller with no
-/// such field. Shared by the setup window and the Model pane, which add the
-/// buttons that change the folder.
+/// (`ModelDownloadStatusView`). Shared by the setup window and the Model pane,
+/// which add the buttons that change the folder.
 struct ModelStorageView: View {
-    /// The Hugging Face model in the field.
-    let model: String
-    let languageOnly: Bool
     /// The folder chosen in LLMenuBar; blank for Hugging Face's own setting.
     let setting: String
     /// The environment setting's lines, which may set the cache too.
     let environmentText: String
-    var revision: String = ""
-    /// The Hugging Face token, for a private or gated model's listing.
-    var token: String = ""
-    /// Whether this view says if the model is downloaded or fits. Off where
-    /// that is shown beside the model's own field (`ModelDownloadStatusView`).
-    var showsOutcome = true
 
-    @State private var result: ModelStorageResult?
     /// The free space, read off the main actor. A reading is for one folder.
     @State private var freeSpace: (path: String, bytes: Int64?)?
 
     private var location: ModelCache.Location {
         ModelCache.effectiveLocation(setting: setting, environmentText: environmentText)
-    }
-
-    private var check: ModelStorageCheck {
-        ModelStorageCheck(model: model, languageOnly: languageOnly, location: location, revision: revision,
-                          authenticated: !token.isEmpty)
     }
 
     var body: some View {
@@ -64,20 +48,12 @@ struct ModelStorageView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             freeSpaceLine
-            if showsOutcome { outcomeLine }
         }
-        .task(id: check) {
+        .task(id: location.path) {
             let path = location.path
             let bytes = await Task.detached(priority: .utility) { ModelCache.freeBytes(at: path) }.value
             guard !Task.isCancelled else { return }
             freeSpace = (path, bytes)
-            guard showsOutcome else { return }
-            // Typing a name, or a folder, passes through many values.
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled else { return }
-            let result = await ModelStorageReport.assess(model: model, languageOnly: languageOnly, location: location, revision: revision, token: token)
-            guard !Task.isCancelled else { return }
-            self.result = ModelStorageResult(check: check, report: result)
         }
     }
 
@@ -85,18 +61,12 @@ struct ModelStorageView: View {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    /// Only a report for what is on screen: one for another folder or model is
-    /// out of date for the moment it takes to replace it.
-    private var current: ModelStorageReport? {
-        result?.report(for: check)
-    }
-
     @ViewBuilder
     private var freeSpaceLine: some View {
         // The reading for this folder, or none yet: nothing here touches the
         // disk, so a slow or stalled volume cannot hold up the window.
-        let reading: (bytes: Int64?, known: Bool) = current.map { ($0.freeBytes, true) }
-            ?? (freeSpace.flatMap { $0.path == location.path ? ($0.bytes, true) : nil } ?? (nil, false))
+        let reading: (bytes: Int64?, known: Bool) =
+            freeSpace.flatMap { $0.path == location.path ? ($0.bytes, true) : nil } ?? (nil, false)
         if reading.known {
             if let free = reading.bytes {
                 Text("Free space here: \(Self.size(free))")
@@ -107,13 +77,6 @@ struct ModelStorageView: View {
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
-        }
-    }
-
-    @ViewBuilder
-    private var outcomeLine: some View {
-        if let current, HubModelFiles.parse(model) != nil {
-            ModelStorageOutcomeLine(report: current)
         }
     }
 }

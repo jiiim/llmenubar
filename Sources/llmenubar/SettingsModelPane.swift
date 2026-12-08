@@ -134,12 +134,8 @@ extension SettingsView {
             if draft.modelSource == .huggingFace {
                 Section("Download location") {
                     ModelStorageView(
-                        model: draft.huggingFaceModel,
-                        languageOnly: draft.languageOnly,
                         setting: draft.modelCacheDirectory,
-                        environmentText: draft.environment, revision: draft.revision,
-                        token: draft.huggingFaceToken,
-                        showsOutcome: false
+                        environmentText: draft.environment
                     )
                     HStack {
                         Button("Choose Folder…") {
