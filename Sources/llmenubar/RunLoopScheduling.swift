@@ -16,7 +16,7 @@ import Foundation
 enum RunLoopScheduling {
     /// Runs `work` on the main run loop, in every common mode, after the
     /// current call returns.
-    static func perform(_ work: @escaping @MainActor () -> Void) {
+    static func perform(_ work: @escaping @MainActor @Sendable () -> Void) {
         RunLoop.main.perform(inModes: [.common]) {
             MainActor.assumeIsolated { work() }
         }
