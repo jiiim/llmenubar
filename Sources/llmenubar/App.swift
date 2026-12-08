@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             server: server,
             openSettings: { destination in
                 SettingsNavigation.open(destination)
-                AppActivation.windowOpened()
+                AppActivation.windowOpened(identifier: SettingsView.windowIdentifier)
             },
             openAbout: { [weak self] in self?.openAbout() },
             finishSetup: { [weak self] in self?.presentInitialSetup() },
@@ -112,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         // open is brought forward, not opened a second time.
         if let existing = initialSetupWindowController?.window {
             existing.makeKeyAndOrderFront(nil)
-            AppActivation.windowOpened()
+            AppActivation.windowOpened(identifier: InitialSetupView.windowIdentifier)
             return
         }
         let controller = InitialSetupWindowController {
@@ -129,7 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         controller.window?.delegate = self
         initialSetupWindowController = controller
         controller.showWindow(nil)
-        AppActivation.windowOpened()
+        AppActivation.windowOpened(identifier: InitialSetupView.windowIdentifier)
     }
 
     /// Say what setup could not save, such as a token the keychain refused.
@@ -257,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                AppActivation.windowOpened()
+                AppActivation.windowOpened(identifier: SettingsView.windowIdentifier)
             }
         }
     }
@@ -311,7 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             aboutWindowController = AboutWindowController()
         }
         aboutWindowController?.showWindow(nil)
-        AppActivation.windowOpened()
+        AppActivation.windowOpened(identifier: AboutWindowController.windowIdentifier)
     }
 
     // MARK: - Quit

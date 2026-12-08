@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 /// and a staged draft stays unapplied until the bottom bar's Apply — closing
 /// or reverting restores the active configuration.
 struct SettingsView: View {
+    static let windowIdentifier = NSUserInterfaceItemIdentifier("llmenubar.settings")
+
     @ObservedObject var server: ServerManager
     @StateObject var editor: SettingsEditor
     @State var deleteLogsDisabled = false

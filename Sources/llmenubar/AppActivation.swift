@@ -43,22 +43,43 @@ enum AppActivation {
     }
 
     /// A window scene appeared: promote to a regular app so Cmd-Tab lists it,
-    /// focus the app, and front its windows. SwiftUI may take several event-loop
+    /// focus the app, and front the window. SwiftUI may take several event-loop
     /// turns to create a Settings window, especially while another window is
     /// closing, so retry briefly until the newly opened window is visible.
-    static func windowOpened() {
+    /// When `identifier` is given, only that window satisfies the search, so
+    /// another already-visible window such as About cannot swallow focus while
+    /// the new window is still appearing.
+    static func windowOpened(identifier: NSUserInterfaceItemIdentifier? = nil) {
         NSApp.setActivationPolicy(.regular)
-        activateVisibleWindow(attemptsRemaining: 4)
+        activateVisibleWindow(identifier: identifier, attemptsRemaining: 4)
     }
 
-    private static func activateVisibleWindow(attemptsRemaining: Int) {
+    /// Picks the window to make key. Matches `identifier` when supplied; falls
+    /// back to the key window or last visible window for callers without one.
+    static func targetWindow(
+        for identifier: NSUserInterfaceItemIdentifier?,
+        in windows: [NSWindow],
+        keyWindow: NSWindow?,
+        isVisible: (NSWindow) -> Bool = \.isVisible
+    ) -> NSWindow? {
+        if let identifier {
+            return windows.first { isVisible($0) && $0.identifier == identifier }
+        }
+        if let keyWindow, isVisible(keyWindow) { return keyWindow }
+        return windows.last(where: isVisible)
+    }
+
+    private static func activateVisibleWindow(
+        identifier: NSUserInterfaceItemIdentifier?,
+        attemptsRemaining: Int
+    ) {
         NSApp.activate(ignoringOtherApps: true)
         frontAll()
 
         // Only pick among already-visible windows. A `Window(id:)` scene keeps
         // its NSWindow around after closing, so an unfiltered lookup can reopen
         // a different singleton window such as About.
-        if let window = NSApp.keyWindow ?? windows().last(where: \.isVisible) {
+        if let window = targetWindow(for: identifier, in: windows(), keyWindow: NSApp.keyWindow) {
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -66,7 +87,7 @@ enum AppActivation {
         guard attemptsRemaining > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             MainActor.assumeIsolated {
-                activateVisibleWindow(attemptsRemaining: attemptsRemaining - 1)
+                activateVisibleWindow(identifier: identifier, attemptsRemaining: attemptsRemaining - 1)
             }
         }
     }

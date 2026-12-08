@@ -59,6 +59,7 @@ final class SettingsWindowFitter {
 
     fileprivate func attach(_ window: NSWindow) {
         self.window = window
+        window.identifier = SettingsView.windowIdentifier
         window.styleMask.remove(.resizable)
         if let contentHeight = pendingContentHeight {
             pendingContentHeight = nil

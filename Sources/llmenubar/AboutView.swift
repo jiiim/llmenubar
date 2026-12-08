@@ -66,9 +66,12 @@ struct AboutView: View {
 /// `Window` scene through `openWindow(id:)`.
 @MainActor
 final class AboutWindowController: NSWindowController, NSWindowDelegate {
+    static let windowIdentifier = NSUserInterfaceItemIdentifier("llmenubar.about")
+
     init() {
         let content = NSHostingController(rootView: AboutView())
         let window = NSWindow(contentViewController: content)
+        window.identifier = Self.windowIdentifier
         window.styleMask = [.titled, .closable]
         // Titled but not shown, matching the standard About panel. The title
         // is still what the Window menu lists this window under.
