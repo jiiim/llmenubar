@@ -127,7 +127,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var activityRefreshTimer: AnyCancellable?
     private var blinkOn = false
     private var menuIsOpen = false
-    private var rendered: RenderedStatusItem?
+    private var rendered: ButtonPresentation?
     private var renderedStatusInformation: String?
 
     /// Names the server and the address it is configured to listen at, so
@@ -189,9 +189,21 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     /// item's title relayouts the menu bar, and most updates that reach here
     /// carry nothing new — a rate that renders to the same four columns, or a
     /// status change while speeds are hidden.
-    private struct RenderedStatusItem: Equatable {
-        let dimmed: Bool
-        let performance: ServerPerformance.DisplayIdentity?
+    enum ButtonPresentation: Equatable {
+        case quitting
+        case icon(dimmed: Bool, performance: ServerPerformance.DisplayIdentity?)
+
+        static func make(
+            isQuitting: Bool,
+            status: ServerStatus,
+            blinkOn: Bool,
+            showsPerformance: Bool,
+            performance: ServerPerformance.DisplayIdentity
+        ) -> ButtonPresentation {
+            if isQuitting { return .quitting }
+            let dimmed = status.isTransitional ? !blinkOn : status.steadyGlyphIsDimmed
+            return .icon(dimmed: dimmed, performance: showsPerformance ? performance : nil)
+        }
     }
 
     init(
@@ -331,16 +343,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     /// `willSet`: a subscriber that runs synchronously still reads the previous
     /// value off the property.
     private func observeServer() {
-        server.$status
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                updateBlinkTimer()
-                updateStatusButton()
-                updateStatusInformation()
-                if menuIsOpen { refreshMenu() }
-            }
-            .store(in: &cancellables)
+        Publishers.Merge(
+            server.$status.map { _ in () },
+            server.$isQuitting.map { _ in () }
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] in
+            guard let self else { return }
+            updateBlinkTimer()
+            updateStatusButton()
+            updateStatusInformation()
+            if menuIsOpen { refreshMenu() }
+        }
+        .store(in: &cancellables)
 
         server.$weightsAreReleased
             .receive(on: DispatchQueue.main)
@@ -424,26 +439,25 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func updateStatusButton() {
         guard let button = statusItem.button else { return }
-        if server.isQuitting {
+        let current = ButtonPresentation.make(
+            isQuitting: server.isQuitting,
+            status: server.status,
+            blinkOn: blinkOn,
+            showsPerformance: server.showsPerformanceInMenuBar,
+            performance: server.performance.displayIdentity
+        )
+        guard current != rendered else { return }
+        rendered = current
+
+        guard case .icon(let dimmed, _) = current else {
             button.image = nil
             // An image-only button draws no title, whatever it is given.
             button.imagePosition = .noImage
             button.title = "Stopping…"
+            button.alphaValue = 1
             statusItem.length = NSStatusItem.variableLength
             return
         }
-        let dimmed = server.status.isTransitional
-            ? !blinkOn
-            : server.status.steadyGlyphIsDimmed
-
-        let current = RenderedStatusItem(
-            dimmed: dimmed,
-            performance: server.showsPerformanceInMenuBar
-                ? server.performance.displayIdentity
-                : nil
-        )
-        guard current != rendered else { return }
-        rendered = current
 
         button.alignment = .center
         button.imagePosition = .imageOnly

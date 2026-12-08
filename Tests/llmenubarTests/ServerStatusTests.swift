@@ -126,4 +126,28 @@ final class ServerStatusTests: XCTestCase {
         XCTAssertNotEqual(ServerStatus.error("a"), ServerStatus.error("b"))
         XCTAssertNotEqual(ServerStatus.stopped, ServerStatus.stopping)
     }
+
+    @MainActor
+    func testQuittingOverridesStatusButtonPresentation() {
+        let idle = ServerPerformance.idle.displayIdentity
+        let running = StatusBarController.ButtonPresentation.make(
+            isQuitting: false,
+            status: .running(pid: 42),
+            blinkOn: false,
+            showsPerformance: false,
+            performance: idle
+        )
+        XCTAssertEqual(running, .icon(dimmed: false, performance: nil))
+
+        for status in [ServerStatus.stopped, .starting, .running(pid: 42), .stopping, .restarting, .error("x")] {
+            let quitting = StatusBarController.ButtonPresentation.make(
+                isQuitting: true,
+                status: status,
+                blinkOn: true,
+                showsPerformance: true,
+                performance: idle
+            )
+            XCTAssertEqual(quitting, .quitting, "quitting must show Stopping… from \(status)")
+        }
+    }
 }
