@@ -143,4 +143,14 @@ final class SplashOptionValuesTests: XCTestCase {
             XCTAssertFalse(SplashOptionValues.isOrigin(origin), origin)
         }
     }
+
+    func testAboveZeroRequirementShowsTheBoundItEnforces() {
+        XCTAssertEqual(SplashOptionValues.SamplingRule.aboveZero(upTo: 1).requirement, "a number above 0 and up to 1")
+        XCTAssertEqual(SplashOptionValues.SamplingRule.aboveZero(upTo: 10).requirement, "a number above 0 and up to 10")
+        XCTAssertEqual(SplashOptionValues.SamplingRule.aboveZero(upTo: 2.5).requirement, "a number above 0 and up to 2.5")
+        XCTAssertEqual(
+            SplashOptionValues.SamplingRule.aboveZero(upTo: Double(Float.greatestFiniteMagnitude)).requirement,
+            "a number above 0 and up to 3.4028235e38"
+        )
+    }
 }

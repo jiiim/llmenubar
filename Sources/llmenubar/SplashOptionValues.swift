@@ -225,13 +225,14 @@ enum SplashOptionValues {
             switch self {
             case .closed(let low, let high): return "a number from \(Self.shown(low)) to \(Self.shown(high))"
             case .aboveZero(let high):
-                return "a number above 0 and up to \(high == 1 ? "1" : "3.4028235e38")"
+                return "a number above 0 and up to \(Self.shown(high))"
             case .wholeNumber: return "a whole number, -1 or more"
             }
         }
 
         private static func shown(_ value: Double) -> String {
-            value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
+            if value == Double(Float.greatestFiniteMagnitude) { return "3.4028235e38" }
+            return value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
         }
     }
 
