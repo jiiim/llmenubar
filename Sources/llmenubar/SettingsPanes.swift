@@ -421,8 +421,8 @@ extension SettingsView {
     }
 
     /// The Hugging Face models applied before, other than the one in the
-    /// field. Separate from the suggestions: those are chosen for this Mac, these
-    /// are the user's own history.
+    /// field. Separate from the suggestions: those are the app's own list,
+    /// these are the user's history.
     @ViewBuilder
     var recentModelsMenu: some View {
         let current = draft.huggingFaceModel.trimmingCharacters(in: .whitespaces)
