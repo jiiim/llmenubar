@@ -16,10 +16,12 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     let family: String
     let repository: String
     let variant: String
-    /// The GGUF's size on disk, in GiB.
+    /// The GGUF's size on disk in binary gigabytes (GiB, 2^30 bytes), shown
+    /// with Apple's "GB" label.
     let sizeGiB: Double
-    /// The memory size, in GB, this is the best known model for. A Mac with
-    /// more memory is offered it too, beside the better ones its own size has.
+    /// The Mac memory tier in binary gigabytes (GiB, 2^30 bytes), shown with
+    /// Apple's "GB" label (as in "128 GB Mac"). A Mac with more memory is
+    /// offered this model too, beside the better ones its own size has.
     let memoryTierGiB: Int
     /// The first Splash release that serves this model; the suggestion is
     /// hidden for an older or unknown engine.
@@ -34,10 +36,11 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     /// What `--model` takes: `owner/repo:VARIANT`.
     var modelID: String { "\(repository):\(variant)" }
 
-    /// `UD-Q4_K_XL, 104 GB`.
+    /// `UD-Q4_K_XL, 104 GB` (binary gigabytes with Apple's "GB" label).
     var detail: String { "\(variant), \(Int(sizeGiB.rounded())) GB" }
 
-    /// `128 GB Mac: Qwen3.8 Flash Next, UD-Q4_K_XL, 104 GB`.
+    /// `128 GB Mac: Qwen3.8 Flash Next, UD-Q4_K_XL, 104 GB` (binary gigabytes
+    /// with Apple's "GB" label).
     var menuTitle: String { "\(memoryTierGiB) GB Mac: \(family), \(detail)" }
 
     static let qwen = "Qwen"
@@ -118,7 +121,7 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
         return titles.map { title in (title, models.filter { $0.group == title }) }
     }
 
-    /// `128 GB`, as Apple names the memory.
+    /// `128 GB` (binary gigabytes, `physicalMemory / 2^30`, as Apple names memory).
     static func memoryDescription(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> String {
         "\(Int((Double(physicalMemory) / Double(1 << 30)).rounded())) GB"
     }
