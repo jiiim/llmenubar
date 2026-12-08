@@ -22,7 +22,7 @@ final class SuggestedModelsTests: XCTestCase {
         let dense = SuggestedModel.dense27B, inkling = SuggestedModel.inklingMini
         let bonsai25 = SuggestedModel.bonsai25, bonsai2 = SuggestedModel.bonsai2
         for version in ["1.7.6", "1.7.8", "1.7.6-2-g705ad7ac", "1.10.0", "2.0.0"] {
-            XCTAssertEqual(names(build(version)), [flash, qwen4, inkling, bonsai25, bonsai2], version)
+            XCTAssertEqual(names(build(version)), [flash, qwen4, dense, inkling, bonsai25, bonsai2], version)
         }
         for version in ["1.7.5", "1.7.5-9-g705ad7ac"] {
             XCTAssertEqual(names(build(version)), [flash, dense, inkling, bonsai25, bonsai2], version)

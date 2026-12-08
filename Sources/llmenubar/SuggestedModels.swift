@@ -52,10 +52,6 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     /// The first Splash release that serves this model; the suggestion is
     /// hidden for an older or unknown engine.
     var minimumSplash: SplashVersion?
-    /// The first Splash release that has a better model for this one's
-    /// place; the suggestion is hidden from it on. An engine whose release is
-    /// not known is offered it.
-    var replacedIn: SplashVersion?
     /// Largest first.
     let quants: [SuggestedQuant]
 
@@ -88,8 +84,7 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     // Largest model first. Every quantized GGUF of each repository, read from
     // Hugging Face on 2026-12-07. Splash refuses a GGUF that is mostly
     // unquantized, so BF16 is left out, and of Bonsai's packings it serves
-    // PQ2_0 alone. Qwen4-35B-A3B takes Qwen3.8 27B's place from Splash 1.7.6;
-    // an older engine, or one whose release is not known, is offered the 27B.
+    // PQ2_0 alone.
     static let all: [SuggestedModel] = [
         .init(name: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", quants: [
             .init("Q8_0", 124.63), .init("UD-Q6_K_XL", 106.88), .init("UD-Q5_K_XL", 96.75),
@@ -107,7 +102,7 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
             .init("UD-IQ2_XS", 12.06), .init("UD-IQ2_XXS", 11.06), .init("UD-IQ1_M", 10.08),
             .init("UD-IQ1_S", 9.08),
         ]),
-        .init(name: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", replacedIn: qwen4Release, quants: [
+        .init(name: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", quants: [
             .init("UD-Q8_K_XL", 29.30), .init("Q8_0", 27.05), .init("UD-Q8_K_L", 26.12),
             .init("UD-Q6_K_XL", 23.56), .init("UD-Q6_K_L", 22.52), .init("UD-Q6_K_M", 21.50),
             .init("UD-Q6_K", 20.47), .init("UD-Q5_K_XL", 19.54), .init("UD-Q5_K_M", 18.51),
@@ -133,13 +128,9 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     ]
 
     /// The models for the engine `build`. One the engine is too old for, or
-    /// may be too old for, is left out, and so is one the engine has a better
-    /// model for.
+    /// may be too old for, is left out.
     static func available(build: SplashBuild) -> [SuggestedModel] {
-        all.filter { model in
-            (model.minimumSplash.map { build.isAtLeast($0) } ?? true)
-                && !(model.replacedIn.map { build.isAtLeast($0) } ?? false)
-        }
+        all.filter { model in model.minimumSplash.map { build.isAtLeast($0) } ?? true }
     }
 
     /// The quants split at what a Mac of `memoryGB` has: those it has the
