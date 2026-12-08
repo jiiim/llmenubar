@@ -36,6 +36,22 @@ final class SuggestedModelsTests: XCTestCase {
         XCTAssertEqual(names(SplashBuild(identity: .notSplash, serveFlags: [])), [flash, dense, bonsai2])
     }
 
+    func testTheModelsAreListedLargestFirst() {
+        let largest = SuggestedModel.all.compactMap { $0.quants.map(\.heldGiB).max() }
+        XCTAssertEqual(largest, largest.sorted(by: >))
+    }
+
+    func testAModelsTitleGivesTheMemoryItsQuantsNeed() {
+        XCTAssertEqual(SuggestedModel.all.map(\.menuTitle), [
+            "Qwen3.8 Flash Next (64–192 GB)",
+            "Qwen4-35B-A3B (32–64 GB)",
+            "Qwen3.8 27B (24–64 GB)",
+            "Inkling-2-Mini (24–48 GB)",
+            "Ternary Bonsai 2.5 27B (24 GB)",
+            "Ternary Bonsai 2 27B (24 GB)",
+        ])
+    }
+
     func testEveryQuantOfEachRepositoryIsListedOnce() {
         XCTAssertEqual(SuggestedModel.all.map(\.quants.count), [12, 22, 25, 10, 1, 1])
         for model in SuggestedModel.all {

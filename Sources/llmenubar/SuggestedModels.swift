@@ -61,6 +61,14 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
 
     var id: String { repository }
 
+    /// `Qwen4-35B-A3B (32–64 GB)`: the name, and the Mac memory its smallest
+    /// to its largest quant needs.
+    var menuTitle: String {
+        let sizes = quants.map(\.memoryGB)
+        guard let low = sizes.min(), let high = sizes.max() else { return name }
+        return low == high ? "\(name) (\(low) GB)" : "\(name) (\(low)–\(high) GB)"
+    }
+
     /// What `--model` takes: `owner/repo:VARIANT`.
     func modelID(_ quant: SuggestedQuant) -> String { "\(repository):\(quant.variant)" }
 
@@ -77,11 +85,11 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     /// Splash 1.7.5 added Ternary Bonsai 2.5.
     static let bonsai25Release = SplashVersion(1, 7, 5)
 
-    // Every quantized GGUF of each repository, read from Hugging Face on
-    // 2026-12-07. Splash refuses a GGUF that is mostly unquantized, so BF16 is
-    // left out. Qwen4-35B-A3B takes Qwen3.8 27B's place from Splash 1.7.6; an
-    // older engine, or one whose release is not known, is offered the 27B.
-    // Of Bonsai's packings Splash serves PQ2_0 alone.
+    // Largest model first. Every quantized GGUF of each repository, read from
+    // Hugging Face on 2026-12-07. Splash refuses a GGUF that is mostly
+    // unquantized, so BF16 is left out, and of Bonsai's packings it serves
+    // PQ2_0 alone. Qwen4-35B-A3B takes Qwen3.8 27B's place from Splash 1.7.6;
+    // an older engine, or one whose release is not known, is offered the 27B.
     static let all: [SuggestedModel] = [
         .init(name: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", quants: [
             .init("Q8_0", 124.63), .init("UD-Q6_K_XL", 106.88), .init("UD-Q5_K_XL", 96.75),
@@ -156,7 +164,7 @@ struct ModelSuggestionsMenu: View {
         let memory = SuggestedModel.memoryGB()
         Menu("Suggestions") {
             ForEach(SuggestedModel.available(build: build)) { suggestion in
-                Menu(suggestion.name) {
+                Menu(suggestion.menuTitle) {
                     let quants = suggestion.quants(forMacWith: memory)
                     buttons(for: quants.fitting, of: suggestion)
                     // Under a heading rather than greyed out: they can still
