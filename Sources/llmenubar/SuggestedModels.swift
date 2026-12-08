@@ -44,7 +44,8 @@ struct SuggestedQuant: Equatable, Identifiable, Sendable {
 /// every quantization its repository has.
 ///
 /// The list is short on purpose: the Qwen and Inkling models Splash serves
-/// best, as Unsloth's GGUFs. Anything else is typed in.
+/// best, as Unsloth's GGUFs, and Prism ML's ternary Bonsai models. Anything
+/// else is typed in.
 struct SuggestedModel: Equatable, Identifiable, Sendable {
     let name: String
     let repository: String
@@ -67,15 +68,20 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     static let dense27B = "Qwen3.8 27B"
     static let qwen4 = "Qwen4-35B-A3B"
     static let inklingMini = "Inkling-2-Mini"
+    static let bonsai25 = "Ternary Bonsai 2.5 27B"
+    static let bonsai2 = "Ternary Bonsai 2 27B"
     /// Splash 1.7.2 added Inkling-2-Mini.
     static let inklingRelease = SplashVersion(1, 7, 2)
     /// Splash 1.7.6 added Qwen4-35B-A3B.
     static let qwen4Release = SplashVersion(1, 7, 6)
+    /// Splash 1.7.5 added Ternary Bonsai 2.5.
+    static let bonsai25Release = SplashVersion(1, 7, 5)
 
     // Every quantized GGUF of each repository, read from Hugging Face on
     // 2026-12-07. Splash refuses a GGUF that is mostly unquantized, so BF16 is
     // left out. Qwen4-35B-A3B takes Qwen3.8 27B's place from Splash 1.7.6; an
     // older engine, or one whose release is not known, is offered the 27B.
+    // Of Bonsai's packings Splash serves PQ2_0 alone.
     static let all: [SuggestedModel] = [
         .init(name: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", quants: [
             .init("Q8_0", 124.63), .init("UD-Q6_K_XL", 106.88), .init("UD-Q5_K_XL", 96.75),
@@ -109,6 +115,12 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
             .init("UD-IQ4_XS", 14.65), .init("UD-Q3_K_XL", 12.70), .init("UD-IQ3_XXS", 10.86),
             .init("UD-Q2_K_XL", 8.51), .init("UD-IQ2_XXS", 7.90), .init("UD-IQ1_M", 7.47),
             .init("UD-IQ1_S", 7.23),
+        ]),
+        .init(name: bonsai25, repository: "prism-ml/Ternary-Bonsai-2.5-27B-GGUF", minimumSplash: bonsai25Release, quants: [
+            .init("PQ2_0", 6.76),
+        ]),
+        .init(name: bonsai2, repository: "prism-ml/Ternary-Bonsai-2-27B-gguf", quants: [
+            .init("PQ2_0", 6.71),
         ]),
     ]
 

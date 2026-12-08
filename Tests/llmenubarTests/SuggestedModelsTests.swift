@@ -20,22 +20,24 @@ final class SuggestedModelsTests: XCTestCase {
     func testTheModelsFollowTheEnginesRelease() {
         let flash = SuggestedModel.flashNext, qwen4 = SuggestedModel.qwen4
         let dense = SuggestedModel.dense27B, inkling = SuggestedModel.inklingMini
+        let bonsai25 = SuggestedModel.bonsai25, bonsai2 = SuggestedModel.bonsai2
         for version in ["1.7.6", "1.7.8", "1.7.6-2-g705ad7ac", "1.10.0", "2.0.0"] {
-            XCTAssertEqual(names(build(version)), [flash, qwen4, inkling], version)
+            XCTAssertEqual(names(build(version)), [flash, qwen4, inkling, bonsai25, bonsai2], version)
         }
-        for version in ["1.7.2", "1.7.5", "1.7.5-9-g705ad7ac"] {
-            XCTAssertEqual(names(build(version)), [flash, dense, inkling], version)
+        for version in ["1.7.5", "1.7.5-9-g705ad7ac"] {
+            XCTAssertEqual(names(build(version)), [flash, dense, inkling, bonsai25, bonsai2], version)
         }
+        XCTAssertEqual(names(build("1.7.2")), [flash, dense, inkling, bonsai2])
         // A build after 1.7.1 may come before 1.7.2.
         for version in ["1.6.1", "1.7.1", "1.7.1-42-g705ad7ac", "source checkout"] {
-            XCTAssertEqual(names(build(version)), [flash, dense], version)
+            XCTAssertEqual(names(build(version)), [flash, dense, bonsai2], version)
         }
-        XCTAssertEqual(names(.unknown), [flash, dense])
-        XCTAssertEqual(names(SplashBuild(identity: .notSplash, serveFlags: [])), [flash, dense])
+        XCTAssertEqual(names(.unknown), [flash, dense, bonsai2])
+        XCTAssertEqual(names(SplashBuild(identity: .notSplash, serveFlags: [])), [flash, dense, bonsai2])
     }
 
     func testEveryQuantOfEachRepositoryIsListedOnce() {
-        XCTAssertEqual(SuggestedModel.all.map(\.quants.count), [12, 22, 25, 10])
+        XCTAssertEqual(SuggestedModel.all.map(\.quants.count), [12, 22, 25, 10, 1, 1])
         for model in SuggestedModel.all {
             XCTAssertEqual(Set(model.quants.map(\.variant)).count, model.quants.count, model.name)
             XCTAssertEqual(model.quants.map(\.heldGiB), model.quants.map(\.heldGiB).sorted(by: >), model.name)
