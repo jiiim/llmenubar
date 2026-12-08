@@ -109,6 +109,12 @@ final class LogoMarkTests: XCTestCase {
         XCTAssertEqual(diagnostics.count, 5, "each short command reports a diagnostic")
     }
 
+    func testAShortMoveDoesNotExtendTheSubpathBeforeIt() {
+        let paths = LogoMark.gridPaths(from: "M0 0 H2 V2 M5 H9")
+        XCTAssertEqual(paths.count, 1)
+        XCTAssertEqual(paths.first?.boundingBox.maxX, 2)
+    }
+
     func testALowercaseCommandIsDiagnosedAsUnsupported() {
         var diagnostics: [String] = []
         let paths = LogoMark.gridPaths(from: "M0 0 l1 1 H2 V2 H0 Z") { diagnostics.append($0) }

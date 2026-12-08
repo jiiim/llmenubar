@@ -42,11 +42,11 @@ enum LogoMark {
         func apply(_ command: Character, _ n: [CGFloat]) {
             switch command {
             case "M":
+                finishSubpath()
                 guard n.count >= 2 else {
                     report("logo path command 'M' expected at least 2 numbers, got \(n.count)")
                     return
                 }
-                finishSubpath()
                 point = CGPoint(x: n[0], y: n[1])
                 let path = CGMutablePath()
                 path.move(to: point)
