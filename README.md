@@ -130,10 +130,10 @@ The Settings window keeps a draft until you press **Apply**; closing it or press
 
 Apart from the engine's own downloads, which Splash makes, LLMenuBar sends two kinds of request to the network, both to `huggingface.co`:
 
-- **The file listing** of the Hugging Face model, draft repository, or loop adapter named in Settings, to tell what is downloaded and how much more space it needs. It is a request for `https://huggingface.co/api/models/OWNER/REPO/revision/REVISION`.
+- **The file listing** of the Hugging Face model, draft repository, or loop adapter named in Settings, to tell what is downloaded and how much more space it needs. It is a request for `https://huggingface.co/api/models/OWNER/REPO/revision/REVISION?blobs=true`.
 - **The token check** under the access token field, which asks `https://huggingface.co/api/whoami-v2` whether Hugging Face accepts the token.
 
-The access token goes only to `huggingface.co`, in an `Authorization` header, and a redirect to any other host drops it. **Work offline** on the Model pane stops both requests. With it on, the status lines read the download folder on this Mac, and the token is not checked.
+The access token goes only to `huggingface.co`, in an `Authorization` header, and a redirect to any other host drops it. **Work offline** on the Model pane stops both requests. With it on, the token is not checked. The status lines read the download folder on this Mac with Splash 1.7.8, and are left out with any other release, whose offline rules LLMenuBar has not read.
 
 ## Loop Adapters
 
