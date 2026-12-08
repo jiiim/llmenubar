@@ -388,8 +388,6 @@ struct ModelStorageReport: Equatable, Sendable {
     /// installation's own files and the volume's working space.
     static let slackBytes: Int64 = 1_000_000_000
 
-    /// With no free-space reading (the volume is not mounted) nothing can be said
-    /// about fitting; the view says the disk is not connected.
     /// Overflow-safe sum of file sizes, clamped to `Int64.max`.
     static func clampedSum(_ sizes: [Int64]) -> Int64 {
         sizes.reduce(Int64(0)) { total, size in
@@ -398,6 +396,8 @@ struct ModelStorageReport: Equatable, Sendable {
         }
     }
 
+    /// With no free-space reading (the volume is not mounted) nothing can be said
+    /// about fitting; the view says the disk is not connected.
     static func outcome(neededBytes: Int64, freeBytes: Int64?) -> Outcome {
         guard let freeBytes else { return .unknown }
         let (required, overflow) = neededBytes.addingReportingOverflow(slackBytes)
