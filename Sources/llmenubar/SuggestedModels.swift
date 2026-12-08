@@ -70,12 +70,13 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     // Qwen4-35B-A3B's UD-Q4_K_M is Splash 1.7.6's suggestion for every Mac
     // from 24 GB, though the file is larger than that memory: the engine
     // streams its experts and its 11.5 GB PLE table from the SSD. The tiers
-    // above it hold the largest quants that keep the tenth free: UD-Q5_K_XL
-    // from 48 GB and UD-Q8_K_XL, the largest Splash takes, from 64 GB. Splash
-    // has measured and recommends only UD-Q4_K_M. From Splash 1.7.6 these
-    // are the Qwen models for the Macs below Flash Next's 96 GB; an older
-    // engine, or one whose release is not known, is offered the Qwen3.8 27B
-    // models it served best instead.
+    // above it hold UD-Q5_K_XL from 48 GB, the largest quant that keeps the
+    // tenth free, and UD-Q6_K_XL from 64 GB. UD-Q8_K_XL's files would fit
+    // there too, but without the PLE table its weights are about 9 GiB larger,
+    // memory that long contexts need. Splash has measured and recommends only
+    // UD-Q4_K_M. From Splash 1.7.6 these are the Qwen models for the Macs
+    // below Flash Next's 96 GB; an older engine, or one whose release is not
+    // known, is offered the Qwen3.8 27B models it served best instead.
     static let all: [SuggestedModel] = [
         .init(group: qwen, family: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", variant: "Q8_0", sizeGiB: 185.6, memoryTierGiB: 256),
         .init(group: qwen, family: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", variant: "UD-Q6_K_XL", sizeGiB: 157.5, memoryTierGiB: 192),
@@ -85,7 +86,7 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
         .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q6_K", sizeGiB: 20.5, memoryTierGiB: 48, replacedIn: qwen4Release),
         .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-Q4_K_M", sizeGiB: 15.4, memoryTierGiB: 32, replacedIn: qwen4Release),
         .init(group: qwen, family: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", variant: "UD-IQ3_XXS", sizeGiB: 10.2, memoryTierGiB: 24, replacedIn: qwen4Release),
-        .init(group: qwen, family: qwen4, repository: "unsloth/Qwen4-35B-A3B-GGUF", variant: "UD-Q8_K_XL", sizeGiB: 58.01, memoryTierGiB: 64, minimumSplash: qwen4Release),
+        .init(group: qwen, family: qwen4, repository: "unsloth/Qwen4-35B-A3B-GGUF", variant: "UD-Q6_K_XL", sizeGiB: 48.63, memoryTierGiB: 64, minimumSplash: qwen4Release),
         .init(group: qwen, family: qwen4, repository: "unsloth/Qwen4-35B-A3B-GGUF", variant: "UD-Q5_K_XL", sizeGiB: 40.23, memoryTierGiB: 48, minimumSplash: qwen4Release),
         .init(group: qwen, family: qwen4, repository: "unsloth/Qwen4-35B-A3B-GGUF", variant: "UD-Q4_K_M", sizeGiB: 32.77, memoryTierGiB: 24, minimumSplash: qwen4Release),
         .init(group: inkling, family: inklingMini, repository: "unsloth/Inkling-2-Mini-GGUF", variant: "UD-Q8_K_XL", sizeGiB: 21.3, memoryTierGiB: 48, minimumSplash: inklingRelease),

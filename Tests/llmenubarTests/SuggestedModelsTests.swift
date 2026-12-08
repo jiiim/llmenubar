@@ -21,8 +21,8 @@ final class SuggestedModelsTests: XCTestCase {
             (32, ["UD-Q4_K_M"], ["UD-IQ3_XXS"]),
             (36, ["UD-Q4_K_M"], ["UD-Q4_K_M", "UD-IQ3_XXS"]),
             (48, ["UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (64, ["UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
-            (96, ["UD-IQ3_XXS", "UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (64, ["UD-Q6_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
+            (96, ["UD-IQ3_XXS", "UD-Q6_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"], ["UD-Q8_K_XL", "UD-Q4_K_M", "UD-IQ3_XXS"]),
         ]
         for (memory, qwen, inkling) in expected {
             let sections = SuggestedModel.sections(physicalMemory: gib(memory), build: current)
@@ -102,7 +102,7 @@ final class SuggestedModelsTests: XCTestCase {
         }
         let ladder: [(UInt64, [String])] = [
             (24, ["UD-Q4_K_M"]), (32, ["UD-Q4_K_M"]), (36, ["UD-Q4_K_M"]),
-            (48, ["UD-Q5_K_XL", "UD-Q4_K_M"]), (64, ["UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"]),
+            (48, ["UD-Q5_K_XL", "UD-Q4_K_M"]), (64, ["UD-Q6_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"]),
         ]
         for (memory, variants) in ladder {
             XCTAssertEqual(qwen("1.7.6", memory), variants.map { "unsloth/Qwen4-35B-A3B-GGUF:\($0)" }, "\(memory) GB")
@@ -114,7 +114,7 @@ final class SuggestedModelsTests: XCTestCase {
         XCTAssertEqual(
             qwen("1.7.6", 96),
             ["unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS"]
-                + ["UD-Q8_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"].map { "unsloth/Qwen4-35B-A3B-GGUF:\($0)" }
+                + ["UD-Q6_K_XL", "UD-Q5_K_XL", "UD-Q4_K_M"].map { "unsloth/Qwen4-35B-A3B-GGUF:\($0)" }
         )
         XCTAssertEqual(qwen("1.7.5", 96).first, "unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ3_XXS")
         XCTAssertEqual(qwen("1.7.5", 96).count, 5)
@@ -232,8 +232,8 @@ final class SuggestedModelsTests: XCTestCase {
             "24 GB Mac: Qwen4-35B-A3B, UD-Q4_K_M, 33 GB"
         )
         XCTAssertEqual(
-            SuggestedModel.all.first { $0.family == SuggestedModel.qwen4 && $0.variant == "UD-Q8_K_XL" }?.menuTitle,
-            "64 GB Mac: Qwen4-35B-A3B, UD-Q8_K_XL, 58 GB"
+            SuggestedModel.all.first { $0.family == SuggestedModel.qwen4 && $0.memoryTierGiB == 64 }?.menuTitle,
+            "64 GB Mac: Qwen4-35B-A3B, UD-Q6_K_XL, 49 GB"
         )
     }
 }
