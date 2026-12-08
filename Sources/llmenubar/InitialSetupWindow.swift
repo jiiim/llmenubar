@@ -4,6 +4,44 @@
 import AppKit
 import SwiftUI
 
+/// Inspects a chosen local model off the main thread and drops the result if
+/// another path was picked while it ran.
+@MainActor
+final class LocalModelCheck: ObservableObject {
+    typealias Inspector = @Sendable (String) -> String?
+
+    @Published private(set) var path = ""
+    @Published private(set) var error: String?
+    @Published private(set) var isChecking = false
+
+    private let inspect: Inspector
+
+    init(inspect: @escaping Inspector = { path in
+        if case .failure(let issue) = SplashModel.inspectLocalModel(atPath: path) {
+            return issue.message
+        }
+        return nil
+    }) {
+        self.inspect = inspect
+    }
+
+    func select(path rawPath: String) {
+        let selectedPath = PathText.storingAbsolute(rawPath)
+        path = selectedPath
+        error = nil
+        isChecking = true
+        let inspect = self.inspect
+        Task {
+            let issue = await Task.detached(priority: .userInitiated) {
+                inspect(selectedPath)
+            }.value
+            guard self.path == selectedPath else { return }
+            self.error = issue
+            self.isChecking = false
+        }
+    }
+}
+
 struct InitialSetupView: View {
     /// How the window is told apart from every other.
     static let windowIdentifier = NSUserInterfaceItemIdentifier("llmenubar.initialSetup")
@@ -40,8 +78,7 @@ struct InitialSetupView: View {
     @State private var huggingFaceModel = ""
     /// Optional: for a private or gated model.
     @State private var huggingFaceToken = ""
-    @State private var localPath = ""
-    @State private var localError: String?
+    @StateObject private var localModel = LocalModelCheck()
 
     /// `installs` stands in for the search of this Mac, for a view that has to
     /// show a given set of installs.
@@ -72,8 +109,9 @@ struct InitialSetupView: View {
             if huggingFaceModel.isEmpty { return "Enter a model to continue." }
             if !SplashModel.isModelID(huggingFaceModel) { return "Fix the model name to continue." }
         case .local:
-            if localPath.isEmpty { return "Choose the model files to continue." }
-            if localError != nil { return "Choose a model that the engine can load to continue." }
+            if localModel.path.isEmpty { return "Choose the model files to continue." }
+            if localModel.isChecking { return "Checking the model…" }
+            if localModel.error != nil { return "Choose a model that the engine can load to continue." }
         }
         return nil
     }
@@ -541,16 +579,21 @@ struct InitialSetupView: View {
             case .local:
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(localPath.isEmpty ? "None selected" : PathText.presenting(localPath))
-                            .font(.callout)
-                            .foregroundStyle(localPath.isEmpty ? Color.secondary : Color.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(localPath)
+                        HStack(spacing: 6) {
+                            Text(localModel.path.isEmpty ? "None selected" : PathText.presenting(localModel.path))
+                                .font(.callout)
+                                .foregroundStyle(localModel.path.isEmpty ? Color.secondary : Color.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(localModel.path)
+                            if localModel.isChecking {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                         Text("A GGUF file, or the folder of a model.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                        if let localError {
+                        if let localError = localModel.error {
                             Label(localError, systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote)
                                 .foregroundStyle(.red)
@@ -618,16 +661,11 @@ struct InitialSetupView: View {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.resolvesAliases = true
-        panel.directoryURL = startingDirectory(for: localPath)
+        panel.directoryURL = startingDirectory(for: localModel.path)
 
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        localPath = PathText.storingAbsolute(url.path)
-        if case .failure(let issue) = SplashModel.inspectLocalModel(atPath: localPath) {
-            localError = issue.message
-        } else {
-            localError = nil
-        }
+        localModel.select(path: url.path)
     }
 
     private func continueSetup() {
@@ -635,7 +673,7 @@ struct InitialSetupView: View {
         switch source {
         case .huggingFace:
             onContinue(splashPath, .huggingFace(huggingFaceModel), modelCacheDirectory, huggingFaceToken)
-        case .local: onContinue(splashPath, .local(localPath), "", "")
+        case .local: onContinue(splashPath, .local(localModel.path), "", "")
         }
     }
 
