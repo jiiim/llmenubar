@@ -43,7 +43,7 @@ enum StatusItemRenderer {
     /// crossbar reaches left of its stem, and the eye measures the space to
     /// the stem, so that is the edge the gap is set from. Read from the
     /// glyph's own outline, a row of ink a little above the baseline.
-    static var unitsStemLeft: CGFloat {
+    static let unitsStemLeft: CGFloat = {
         let scale: CGFloat = 16
         let height = Int(ceil(menuFont.capHeight * 2 * scale)), width = Int(ceil(menuFont.pointSize * scale))
         let baseline = CGFloat(height) / 4
@@ -61,7 +61,7 @@ enum StatusItemRenderer {
         let row = height - 1 - Int(baseline + menuFont.capHeight * 0.15 * scale)
         guard let first = (0..<width).first(where: { bytes[row * width + $0] > 127 }) else { return 0 }
         return CGFloat(first) / scale
-    }
+    }()
 
     /// The rate in four fixed columns.
     static func rateText(_ rate: String) -> NSAttributedString {
