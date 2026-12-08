@@ -237,7 +237,7 @@ final class ConfigurationValidationTests: XCTestCase {
 
     func testTheHistorySpacingOfSplash175NeedsABuildThatTakesItAndTheSSDCache() {
         var derived = SplashDerivedState()
-        derived.build = SplashBuild(identity: .splash(version: "1.7.4"), serveFlags: ["--model", "--port", "--host"])
+        derived.build = SplashBuild(identity: .splash(version: "1.7.4"), serveFlags: ["--model", "--port", "--host", "--max-cache-disk"])
         var config = valid()
         XCTAssertEqual(config.validationErrors(derived: derived), [:], "the default needs no option")
 
@@ -1087,6 +1087,118 @@ final class ConfigurationValidationTests: XCTestCase {
         var config = Config()
         config.port = 80
         XCTAssertEqual(config.firstValidationError(), "Choose the splash executable.")
+    }
+
+    func testEveryFlagSplashCommandEmitsIsCheckedBySetOptions() {
+        let quiet: () -> LocalNetworkNames = { LocalNetworkNames(hostName: nil, ipv4: nil) }
+        let alwaysSupported: Set<String> = ["--model", "--host", "--port"]
+
+        func allCommonOptions() -> Config {
+            var config = valid()
+            config.allowedHosts = "example.local"
+            config.allowedOrigins = "https://example.com"
+            config.chatPageEnabled = false
+            config.maxMemory = "32G"
+            config.maxContext = "128K"
+            config.pleMemory = "4G"
+            config.expertMemory = "8G"
+            config.sparseKVMemory = "2G"
+            config.weights = .auto
+            config.kvFormat = .bf16
+            config.stateFormat = .bf16
+            config.cachedStates = .exact
+            config.activations = .bf16
+            config.idleRelease = "10m"
+            config.disableANE = true
+            config.recalibrateANE = true
+            config.maxCacheDisk = "40G"
+            config.maxCacheDiskWrites = "200G"
+            config.cacheHistorySpacing = "8K"
+            config.persistentCache = true
+            config.cacheDirectory = "/tmp/cache"
+            config.servedModelNames = "alias-a"
+            config.announceServedName = true
+            config.reasoningEffort = .high
+            config.thinkingTokenBudget = "4096"
+            config.thinkingEndText = "</thought>"
+            config.strictThinking = true
+            config.chatTemplatePath = "/tmp/chat.jinja"
+            config.loopAdapterPath = "owner/adapter:mlx/default_t3"
+            config.maxRequestSize = "16M"
+            config.maxImagePixels = "1000000"
+            config.requestTimeout = "60s"
+            config.shutdownTimeout = "15s"
+            config.queueSize = "4"
+            config.maxConcurrentRequests = "2"
+            config.decodeShare = "0.5"
+            config.samplingTemperature = "0.7"
+            config.samplingTopP = "0.9"
+            config.samplingTopK = "40"
+            config.samplingMinP = "0.05"
+            config.samplingPresencePenalty = "0.1"
+            config.samplingFrequencyPenalty = "0.1"
+            config.samplingRepetitionPenalty = "1.1"
+            config.verifyRows = .all
+            config.allowIdleSleep = true
+            return config
+        }
+
+        // Cover both sides of every mutually exclusive option pair.
+        var hub = allCommonOptions()
+        hub.modelSource = .huggingFace
+        hub.revision = "main"
+        hub.draftModel = "owner/draft"
+        hub.draftRevision = "v1"
+        hub.languageOnly = true
+        hub.offline = true
+        hub.reasoningScope = .requestsWithoutOne
+
+        var local = allCommonOptions()
+        local.modelSource = .local
+        local.modelPath = "/models/m.gguf"
+        local.visionProjectorPath = "/models/mmproj.gguf"
+        local.draftModel = "/models/draft"
+        local.languageOnly = false
+        local.offline = false
+        local.reasoningScope = .everyRequest
+
+        var allChecked: Set<String> = []
+        for config in [hub, local] {
+            let emitted = Set(
+                SplashCommand.arguments(configuration: config, networkNames: quiet)
+                    .filter { $0.hasPrefix("--") }
+                    .map { String($0.split(separator: "=", maxSplits: 1)[0]) }
+            )
+            let checked = Set(config.setOptions().map(\.1))
+            allChecked.formUnion(checked)
+            let unchecked = emitted.subtracting(checked).subtracting(alwaysSupported)
+            XCTAssertEqual(unchecked, [], "every emitted flag must be in setOptions() or alwaysSupported")
+            let unemitted = checked.subtracting(emitted)
+            XCTAssertEqual(unemitted, [], "setOptions() must match the conditions SplashCommand uses")
+        }
+
+        let expected: Set<String> = [
+            "--disable-ane", "--default-reasoning-effort", "--kv-format", "--state-format",
+            "--verify-rows", "--persistent-cache", "--cache-dir", "--max-cache-disk",
+            "--language-only", "--offline", "--idle-release", "--no-webui", "--allow-idle-sleep",
+            "--announce-served-name", "--served-model-name", "--max-context", "--max-request-size",
+            "--model-dir", "--max-memory",
+        ]
+        XCTAssertTrue(expected.isSubset(of: allChecked), "missing: \(expected.subtracting(allChecked))")
+    }
+
+    func testDisableANEAndDefaultReasoningEffortAreCheckedAgainstBuildCapabilities() {
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.0.0"), serveFlags: ["--model", "--port", "--host"])
+
+        var config = valid()
+        config.disableANE = true
+        config.reasoningEffort = .low
+        config.reasoningScope = .requestsWithoutOne
+
+        let errors = config.validationErrors(derived: derived)
+        XCTAssertTrue(errors[.disableANE]?.contains("--disable-ane") == true)
+        XCTAssertTrue(errors[.reasoningEffort]?.contains("--default-reasoning-effort") == true)
     }
 
     func testEveryFieldHasAPane() {

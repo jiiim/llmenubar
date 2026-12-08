@@ -48,27 +48,25 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
     /// say where it is shown rather than silently landing on General.
     static func containing(_ field: ServerConfiguration.Config.Field) -> SettingsPane {
         switch field {
-        case .splashPath:
+        case .splashPath, .allowIdleSleep, .environment:
             return .general
         case .huggingFaceModel, .modelPath, .visionProjectorPath, .draftModel, .loopAdapterPath, .revision, .draftRevision,
-             .modelCacheDirectory, .huggingFaceToken, .chatTemplatePath:
+             .languageOnly, .offline, .modelCacheDirectory, .huggingFaceToken, .chatTemplatePath:
             return .model
-        case .host, .port, .allowedHosts, .allowedOrigins:
+        case .host, .port, .allowedHosts, .allowedOrigins, .chatPageEnabled:
             return .server
-        case .maxMemory, .maxContext, .pleMemory, .expertMemory, .sparseKVMemory, .idleRelease, .weights, .activations,
-             .cachedStates, .recalibrateANE:
+        case .maxMemory, .maxContext, .pleMemory, .expertMemory, .sparseKVMemory, .idleRelease,
+             .weights, .kvFormat, .stateFormat, .activations, .cachedStates, .disableANE, .recalibrateANE:
             return .memory
-        case .maxCacheDisk, .maxCacheDiskWrites, .cacheHistorySpacing, .cacheDirectory:
+        case .maxCacheDisk, .maxCacheDiskWrites, .cacheHistorySpacing, .persistentCache, .cacheDirectory:
             return .cache
-        case .apiKey, .localModelName, .servedModelNames:
+        case .apiKey, .localModelName, .servedModelNames, .announceServedName:
             return .api
         case .reasoningEffort, .thinkingTokenBudget, .thinkingEndText, .strictThinking,
              .maxRequestSize, .maxImagePixels, .requestTimeout, .shutdownTimeout, .queueSize, .maxConcurrentRequests, .decodeShare,
              .samplingTemperature, .samplingTopP, .samplingTopK, .samplingMinP,
-             .samplingPresencePenalty, .samplingFrequencyPenalty, .samplingRepetitionPenalty:
+             .samplingPresencePenalty, .samplingFrequencyPenalty, .samplingRepetitionPenalty, .verifyRows:
             return .requests
-        case .environment:
-            return .general
         case .logPath, .logMaxSizeMB:
             return .diagnostics
         }

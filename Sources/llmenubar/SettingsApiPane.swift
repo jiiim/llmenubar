@@ -72,6 +72,9 @@ extension SettingsView {
                     Text("Replies show the first other name instead of the model's own.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if let error = validationErrors[.announceServedName] {
+                        validationLabel(error, for: .announceServedName)
+                    }
                 }
             }
         }

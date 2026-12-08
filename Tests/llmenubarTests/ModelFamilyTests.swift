@@ -366,7 +366,7 @@ final class ModelFamilyTests: XCTestCase {
         config.maxContext = "1024K"
         config.loopAdapterPath = "owner/repo:mlx/default_t3"
         var current = SplashDerivedState()
-        current.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: ["--loop-adapter", "--strict-thinking"])
+        current.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: ["--model-dir", "--max-context", "--loop-adapter", "--strict-thinking"])
         current.localModelIdentity = derived.localModelIdentity
         XCTAssertNil(config.validationErrors(derived: current)[.maxContext])
         XCTAssertNil(config.validationErrors(derived: current)[.loopAdapterPath])

@@ -220,14 +220,17 @@ extension ServerConfiguration.Config {
     enum Field: String, CaseIterable, Hashable {
         case splashPath
         case huggingFaceModel, modelPath, localModelName, visionProjectorPath, draftModel, loopAdapterPath, revision, draftRevision
+        case languageOnly, offline
         case modelCacheDirectory, chatTemplatePath
-        case host, port, allowedHosts, allowedOrigins, apiKey, huggingFaceToken
-        case maxMemory, maxContext, pleMemory, expertMemory, sparseKVMemory, idleRelease, weights, activations, cachedStates, recalibrateANE
-        case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, cacheDirectory
-        case servedModelNames, reasoningEffort, thinkingTokenBudget, thinkingEndText, strictThinking
+        case host, port, allowedHosts, allowedOrigins, chatPageEnabled, apiKey, huggingFaceToken
+        case maxMemory, maxContext, pleMemory, expertMemory, sparseKVMemory, idleRelease
+        case weights, kvFormat, stateFormat, activations, cachedStates, disableANE, recalibrateANE
+        case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, persistentCache, cacheDirectory
+        case servedModelNames, announceServedName, reasoningEffort, thinkingTokenBudget, thinkingEndText, strictThinking
         case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout, queueSize, maxConcurrentRequests, decodeShare
         case samplingTemperature, samplingTopP, samplingTopK, samplingMinP
         case samplingPresencePenalty, samplingFrequencyPenalty, samplingRepetitionPenalty
+        case verifyRows, allowIdleSleep
         case logPath, logMaxSizeMB, environment
     }
 
@@ -506,45 +509,73 @@ extension ServerConfiguration.Config {
     }
 
     /// The options of `serve` this configuration sets, with the field each came
-    /// from.
-    private func setOptions() -> [(Field, String)] {
+    /// from. Mirrors every variable flag `SplashCommand.arguments` emits so no
+    /// option can fall out of the capability check unnoticed.
+    func setOptions() -> [(Field, String)] {
         var options: [(Field, String)] = []
         func add(_ field: Field, _ flag: String, when isSet: Bool) {
             if isSet { options.append((field, flag)) }
         }
+        func hasText(_ text: String) -> Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        add(.revision, "--revision", when: modelSource == .huggingFace && !revision.isEmpty)
+        add(.modelPath, "--model-dir", when: modelSource == .local)
         add(.visionProjectorPath, "--mmproj", when: modelSource == .local && !languageOnly && !visionProjectorPath.isEmpty)
         add(.draftModel, "--draft-model", when: !draftModel.isEmpty)
+        add(.draftRevision, "--draft-revision", when: usesDraftRepository && hasText(draftRevision))
         add(.loopAdapterPath, "--loop-adapter", when: !loopAdapterPath.isEmpty)
-        add(.revision, "--revision", when: modelSource == .huggingFace && !revision.isEmpty)
+        add(.languageOnly, "--language-only", when: languageOnly)
+        add(.offline, "--offline", when: offline)
+
         add(.allowedHosts, "--allowed-host", when: !SplashOptionValues.items(allowedHosts).isEmpty)
         add(.allowedOrigins, "--allowed-origin", when: !SplashOptionValues.items(allowedOrigins).isEmpty)
-        add(.pleMemory, "--ple-memory", when: !pleMemory.isEmpty)
-        add(.expertMemory, "--expert-memory", when: !expertMemory.isEmpty)
-        add(.sparseKVMemory, "--sparse-kv-memory", when: !sparseKVMemory.isEmpty)
-        add(.maxCacheDiskWrites, "--max-cache-disk-writes",
-            when: usesSSDCache && !maxCacheDiskWrites.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        add(.cacheHistorySpacing, "--cache-history-spacing",
-            when: usesSSDCache && !cacheHistorySpacing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        add(.chatPageEnabled, "--no-webui", when: !chatPageEnabled)
+
+        add(.maxMemory, "--max-memory", when: hasText(maxMemory))
+        add(.maxContext, "--max-context", when: hasText(maxContext))
+        add(.pleMemory, "--ple-memory", when: hasText(pleMemory))
+        add(.expertMemory, "--expert-memory", when: hasText(expertMemory))
+        add(.sparseKVMemory, "--sparse-kv-memory", when: hasText(sparseKVMemory))
+        add(.weights, "--weights", when: weights != .standard)
+        add(.kvFormat, "--kv-format", when: kvFormat != .standard)
+        add(.stateFormat, "--state-format", when: stateFormat != .standard)
+        add(.cachedStates, "--cached-states", when: cachedStates != .standard)
+        add(.idleRelease, "--idle-release", when: hasText(idleRelease))
+        add(.disableANE, "--disable-ane", when: disableANE)
+        add(.recalibrateANE, "--recalibrate-ane", when: recalibrateANE)
+        add(.activations, "--activations", when: activations != .standard)
+
+        add(.maxCacheDisk, "--max-cache-disk", when: hasText(maxCacheDisk))
+        add(.maxCacheDiskWrites, "--max-cache-disk-writes", when: usesSSDCache && hasText(maxCacheDiskWrites))
+        add(.cacheHistorySpacing, "--cache-history-spacing", when: usesSSDCache && hasText(cacheHistorySpacing))
+        add(.persistentCache, "--persistent-cache", when: usesSSDCache && persistentCache)
+        add(.cacheDirectory, "--cache-dir", when: usesSSDCache && persistentCache && !cacheDirectory.isEmpty)
+
+        let hasAliases = !SplashOptionValues.items(servedModelNames).isEmpty
+        add(.servedModelNames, "--served-model-name", when: hasAliases)
+        add(.announceServedName, "--announce-served-name", when: announceServedName && hasAliases)
         add(.reasoningEffort, "--reasoning-effort",
             when: reasoningEffort != .modelDefault && reasoningScope == .everyRequest)
-        add(.chatTemplatePath, "--chat-template-file", when: !chatTemplatePath.isEmpty)
-        add(.thinkingTokenBudget, "--thinking-token-budget", when: !thinkingTokenBudget.isEmpty)
-        add(.thinkingEndText, "--thinking-end-text", when: !thinkingEndText.isEmpty)
+        add(.reasoningEffort, "--default-reasoning-effort",
+            when: reasoningEffort != .modelDefault && reasoningScope == .requestsWithoutOne)
+        add(.thinkingTokenBudget, "--thinking-token-budget", when: hasText(thinkingTokenBudget))
+        add(.thinkingEndText, "--thinking-end-text", when: hasText(thinkingEndText))
         add(.strictThinking, "--strict-thinking", when: strictThinking)
-        add(.maxImagePixels, "--max-image-pixels", when: !maxImagePixels.isEmpty)
-        add(.requestTimeout, "--request-timeout", when: !requestTimeout.isEmpty)
-        add(.shutdownTimeout, "--shutdown-timeout", when: !shutdownTimeout.isEmpty)
-        add(.queueSize, "--queue-size", when: !queueSize.isEmpty)
-        add(.maxConcurrentRequests, "--max-concurrent-requests", when: !maxConcurrentRequests.isEmpty)
-        add(.decodeShare, "--decode-share", when: !decodeShare.isEmpty)
+        add(.chatTemplatePath, "--chat-template-file", when: !chatTemplatePath.isEmpty)
         for parameter in Self.samplingParameters {
             add(parameter.field, "--sampling-default", when: !self[keyPath: parameter.keyPath].isEmpty)
         }
-        add(.recalibrateANE, "--recalibrate-ane", when: recalibrateANE)
-        add(.draftRevision, "--draft-revision", when: usesDraftRepository && !draftRevision.isEmpty)
-        add(.weights, "--weights", when: weights != .standard)
-        add(.activations, "--activations", when: activations != .standard)
-        add(.cachedStates, "--cached-states", when: cachedStates != .standard)
+
+        add(.maxRequestSize, "--max-request-size", when: hasText(maxRequestSize))
+        add(.maxImagePixels, "--max-image-pixels", when: hasText(maxImagePixels))
+        add(.requestTimeout, "--request-timeout", when: hasText(requestTimeout))
+        add(.shutdownTimeout, "--shutdown-timeout", when: hasText(shutdownTimeout))
+        add(.queueSize, "--queue-size", when: hasText(queueSize))
+        add(.maxConcurrentRequests, "--max-concurrent-requests", when: hasText(maxConcurrentRequests))
+        add(.decodeShare, "--decode-share", when: hasText(decodeShare))
+        add(.verifyRows, "--verify-rows", when: verifyRows != .standard)
+        add(.allowIdleSleep, "--allow-idle-sleep", when: allowIdleSleep)
         return options
     }
 }

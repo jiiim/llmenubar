@@ -74,16 +74,26 @@ extension SettingsView {
                         validationLabel(error, for: .weights)
                     }
                 }
-                Picker("KV cache", selection: $editor.draft.kvFormat) {
-                    ForEach(ServerConfiguration.KVFormat.allCases, id: \.self) { Text($0.title).tag($0) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("KV cache", selection: $editor.draft.kvFormat) {
+                        ForEach(ServerConfiguration.KVFormat.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .help("How the model keeps what it has read. 16-bit takes twice the memory.")
+                    if let error = validationErrors[.kvFormat] {
+                        validationLabel(error, for: .kvFormat)
+                    }
                 }
-                .help("How the model keeps what it has read. 16-bit takes twice the memory.")
-                Picker("Recurrent state", selection: $editor.draft.stateFormat) {
-                    ForEach(ServerConfiguration.StateFormat.allCases, id: \.self) { Text($0.title).tag($0) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Recurrent state", selection: $editor.draft.stateFormat) {
+                        ForEach(ServerConfiguration.StateFormat.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .help(derived.build.hasCachedStatesOption
+                        ? "16-bit halves the state each running request holds."
+                        : "16-bit halves each state, so memory and the SSD cache hold about twice as many.")
+                    if let error = validationErrors[.stateFormat] {
+                        validationLabel(error, for: .stateFormat)
+                    }
                 }
-                .help(derived.build.hasCachedStatesOption
-                    ? "16-bit halves the state each running request holds."
-                    : "16-bit halves each state, so memory and the SSD cache hold about twice as many.")
                 if derived.build.hasCachedStatesOption || draft.cachedStates != .standard {
                     VStack(alignment: .leading, spacing: 4) {
                         Picker("Cached states", selection: $editor.draft.cachedStates) {
@@ -116,8 +126,13 @@ extension SettingsView {
                         validationLabel(error, for: .activations)
                     }
                 }
-                Toggle("Prefill on the GPU alone", isOn: $editor.draft.disableANE)
-                    .help("Turns off the Neural Engine for long prompts on a dense model.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Prefill on the GPU alone", isOn: $editor.draft.disableANE)
+                        .help("Turns off the Neural Engine for long prompts on a dense model.")
+                    if let error = validationErrors[.disableANE] {
+                        validationLabel(error, for: .disableANE)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Recalibrate the Neural Engine", isOn: $editor.draft.recalibrateANE)
                         .help("Measures the Neural Engine's share of long prompts again at every start while this is on, instead of taking the one this Mac kept.")

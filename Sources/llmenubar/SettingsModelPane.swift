@@ -213,13 +213,14 @@ extension SettingsView {
                 toggleRow(
                     "Text only",
                     isOn: $editor.draft.languageOnly,
+                    problem: validationErrors[.languageOnly],
                     note: "Skips vision preparation and loading. Image and PDF input is refused, and less memory is used."
                 )
                 .onChange(of: draft.languageOnly) { _, _ in requestDerivedRefresh() }
                 toggleRow(
                     "Work offline",
                     isOn: $editor.draft.offline,
-                    problem: draft.offline ? derived.offlineSummary(for: draft) : nil,
+                    problem: validationErrors[.offline] ?? (draft.offline ? derived.offlineSummary(for: draft) : nil),
                     note: "Each start of a Hugging Face model asks Hugging Face, for up to 5 seconds, whether the model or its draft has a newer version, and downloads what changed. On, the engine starts the copy already downloaded and asks nothing, so the model must be downloaded already. Files on this Mac contact Hugging Face only for a loop adapter named as a repository."
                 )
             }

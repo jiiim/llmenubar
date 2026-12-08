@@ -147,10 +147,15 @@ extension SettingsView {
                     prompt: "0.5",
                     note: "Decode time owed per unit of prefill time while other requests decode. 0 alternates one command each."
                 )
-                Picker("Repeatable answers", selection: $editor.draft.verifyRows) {
-                    ForEach(ServerConfiguration.VerifyRows.allCases, id: \.self) { Text($0.title).tag($0) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Repeatable answers", selection: $editor.draft.verifyRows) {
+                        ForEach(ServerConfiguration.VerifyRows.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .help("All checks every row of a draft block, so a mixture-of-experts model repeats its answers as a dense model does.")
+                    if let error = validationErrors[.verifyRows] {
+                        validationLabel(error, for: .verifyRows)
+                    }
                 }
-                .help("All checks every row of a draft block, so a mixture-of-experts model repeats its answers as a dense model does.")
             }
         }
     }

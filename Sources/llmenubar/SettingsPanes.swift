@@ -128,6 +128,9 @@ extension SettingsView {
     var chatPageRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle("Browser chat page", isOn: $editor.draft.chatPageEnabled)
+            if let error = validationErrors[.chatPageEnabled] {
+                validationLabel(error, for: .chatPageEnabled)
+            }
             Text("Without an API key, anyone who can reach the address can use the page.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)

@@ -40,8 +40,13 @@ extension SettingsView {
 
             if !editor.draftTurnsCacheOff {
                 Section("Keeping the cache") {
-                    Toggle("Keep after stopping", isOn: $editor.draft.persistentCache)
-                        .help("The next start of the model goes on from the prompts it kept. Off by default.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Keep after stopping", isOn: $editor.draft.persistentCache)
+                            .help("The next start of the model goes on from the prompts it kept. Off by default.")
+                        if let error = validationErrors[.persistentCache] {
+                            validationLabel(error, for: .persistentCache)
+                        }
+                    }
                     if draft.persistentCache {
                         pathRow(
                             "Cache folder",

@@ -42,8 +42,13 @@ extension SettingsView {
                     + "sleeps, and closing the lid or sleeping from the Apple "
                     + "menu still sleeps the Mac."
                 )
-                Toggle("Let the Mac sleep while answering", isOn: $editor.draft.allowIdleSleep)
-                    .help("By default the engine keeps the Mac awake until its requests finish; the display may still sleep. Takes effect with Apply.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Let the Mac sleep while answering", isOn: $editor.draft.allowIdleSleep)
+                        .help("By default the engine keeps the Mac awake until its requests finish; the display may still sleep. Takes effect with Apply.")
+                    if let error = validationErrors[.allowIdleSleep] {
+                        validationLabel(error, for: .allowIdleSleep)
+                    }
+                }
                 Toggle(
                     "Confirm before quitting while the server is active",
                     isOn: quitConfirmationBinding
