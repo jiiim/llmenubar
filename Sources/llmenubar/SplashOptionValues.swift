@@ -133,9 +133,12 @@ enum SplashOptionValues {
     // MARK: Tokens
 
     /// The most `--max-context` and `--cache-history-spacing` take from
-    /// Splash 1.7.6: 1024K.
+    /// Splash 1.7.6: 1024K (equal to `NativeContextWindow.qwen4Tokens` and
+    /// `inklingTokens`, kept distinct as the CLI limit rather than a model's
+    /// window).
     static let maximumContextTokens = 1_048_576
-    /// The most they took before it.
+    /// The most they took before 1.7.6 (equal to
+    /// `NativeContextWindow.inklingServedTokens`).
     static let previousMaximumContextTokens = 1_010_000
     static let raisedMaximumRelease = SplashVersion(1, 7, 6)
 

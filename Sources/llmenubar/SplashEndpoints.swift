@@ -43,10 +43,14 @@ struct SplashEndpoints: Equatable, Sendable {
 /// a window of its own, `inklingTokens`, and so has Qwen4, `qwen4Tokens`.
 enum NativeContextWindow {
     static let tokens = 262_144
-    /// Inkling-2-Mini's window, 1024K, and the most Splash serves of it.
+    /// Inkling-2-Mini's native window, 1024K, and the most Splash serves of
+    /// it. Separate facts from `SplashOptionValues.maximumContextTokens` and
+    /// `previousMaximumContextTokens` that currently match them; tested
+    /// together so a change to one prompts checking the other.
     static let inklingTokens = 1_048_576
     static let inklingServedTokens = 1_010_000
-    /// Qwen4's window, 1024K. Splash 1.7.6 added Qwen4-35B-A3B.
+    /// Qwen4's native window, 1024K. Splash 1.7.6 added Qwen4-35B-A3B and
+    /// raised `SplashOptionValues.maximumContextTokens` to match it.
     static let qwen4Tokens = 1_048_576
 
     /// `262,144 tokens (256K)`, with commas in every locale.

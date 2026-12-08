@@ -130,4 +130,22 @@ final class SplashEndpointsTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "llm-secret")
         XCTAssertTrue(pasteboard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true)
     }
+
+    func testNativeContextWindowsStayAlignedWithSplashOptionLimits() {
+        XCTAssertEqual(
+            NativeContextWindow.qwen4Tokens,
+            SplashOptionValues.maximumContextTokens,
+            "Qwen4's native window matches Splash 1.7.6's raised CLI ceiling"
+        )
+        XCTAssertEqual(
+            NativeContextWindow.inklingTokens,
+            SplashOptionValues.maximumContextTokens,
+            "Inkling-2-Mini's native window matches the 1024K CLI ceiling"
+        )
+        XCTAssertEqual(
+            NativeContextWindow.inklingServedTokens,
+            SplashOptionValues.previousMaximumContextTokens,
+            "Inkling-2-Mini's served cap matches Splash's pre-1.7.6 ceiling"
+        )
+    }
 }
