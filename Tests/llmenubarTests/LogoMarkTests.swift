@@ -20,7 +20,9 @@ final class LogoMarkTests: XCTestCase {
     // `boundingBox` on a CGPath with arcs can overshoot (by 0.07 on a 0.5 radius arc);
     // `boundingBoxOfPath` includes control points, which on these arcs lie within 0.001 of the curve.
     func testThePathDataParsesIntoOutlinesThatFillTheirGrid() {
-        let paths = LogoMark.gridPaths()
+        var diagnostics: [String] = []
+        let paths = LogoMark.gridPaths { diagnostics.append($0) }
+        XCTAssertEqual(diagnostics, [], "a command the parser skips loses part of the mark")
         XCTAssertFalse(paths.isEmpty)
         let bounds = paths.map(\.boundingBoxOfPath).reduce(CGRect.null) { $0.union($1) }
         assertEqual(bounds, CGRect(x: 0, y: 0, width: LogoMark.gridWidth, height: LogoMark.gridHeight), accuracy: 0.01)
