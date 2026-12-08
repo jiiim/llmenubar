@@ -93,11 +93,24 @@ enum AppActivation {
     }
 
     /// Order every visible app window above other apps' windows, without
-    /// changing focus.
+    /// changing focus or their order among themselves.
     private static func frontAll() {
-        for window in windows() where window.isVisible {
+        let frontToBack = NSWindow.windowNumbers(options: [])?.map(\.intValue) ?? []
+        for window in backToFront(windows().filter(\.isVisible), frontToBack: frontToBack) {
             window.orderFrontRegardless()
         }
+    }
+
+    /// `windows` from the furthest back to the front, as `frontToBack` lists
+    /// their numbers; one it does not list goes furthest back. `NSApp.windows`
+    /// is not in stacking order.
+    static func backToFront(
+        _ windows: [NSWindow],
+        frontToBack: [Int],
+        number: (NSWindow) -> Int = \.windowNumber
+    ) -> [NSWindow] {
+        func depth(_ window: NSWindow) -> Int { frontToBack.firstIndex(of: number(window)) ?? .max }
+        return windows.sorted { depth($0) > depth($1) }
     }
 
     /// The app's real windows: excludes the status item's menu bar window and

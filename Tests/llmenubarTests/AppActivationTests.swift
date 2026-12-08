@@ -65,4 +65,22 @@ final class AppActivationTests: XCTestCase {
         )
         XCTAssertTrue(fromLastVisible === settings)
     }
+
+    /// Opening a menu fronts every window. `NSApp.windows` is not in stacking
+    /// order, so fronting in its order put About over Settings.
+    func testFrontingKeepsTheStackingOrder() {
+        let settings = makeWindow(SettingsView.windowIdentifier)
+        let about = makeWindow(AboutWindowController.windowIdentifier)
+        let elsewhere = makeWindow(InitialSetupView.windowIdentifier)
+        let numbers = [ObjectIdentifier(settings): 11, ObjectIdentifier(about): 22, ObjectIdentifier(elsewhere): 33]
+
+        let ordered = AppActivation.backToFront(
+            [settings, about, elsewhere],
+            frontToBack: [11, 99, 22],
+            number: { numbers[ObjectIdentifier($0)]! }
+        )
+        // Each is fronted in turn, so the last one ends on top. A window the
+        // list does not have, as on another space, goes furthest back.
+        XCTAssertEqual(ordered.map(\.identifier), [elsewhere, about, settings].map(\.identifier))
+    }
 }
