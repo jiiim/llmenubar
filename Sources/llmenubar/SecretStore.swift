@@ -75,15 +75,17 @@ final class KeychainSecretStore: SecretStore {
         let status = SecItemCopyMatching(search as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw SecretStoreError(status: status) }
-        guard let data = result as? Data else { return nil }
-        return try Self.decode(data)
+        return try Self.decode(result)
     }
 
-    /// The text of a stored value. An item whose bytes are not UTF-8 is not an
-    /// empty secret: reading it as one would let the next save replace it, so
-    /// it is an error, and the app treats the secret as unreadable.
-    static func decode(_ data: Data) throws -> String {
-        guard let text = String(data: data, encoding: .utf8) else { throw SecretDecodingError() }
+    /// The text of a stored value. An item that gives no bytes, or bytes that
+    /// are not UTF-8, is not an empty secret: reading it as one would let the
+    /// next save replace it, so it is an error, and the app treats the secret
+    /// as unreadable.
+    static func decode(_ item: Any?) throws -> String {
+        guard let data = item as? Data, let text = String(data: data, encoding: .utf8) else {
+            throw SecretDecodingError()
+        }
         return text
     }
 

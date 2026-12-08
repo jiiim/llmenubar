@@ -436,6 +436,12 @@ final class SecretDecodingTests: XCTestCase {
         XCTAssertEqual(try KeychainSecretStore.decode(Data()), "", "an empty value is text")
     }
 
+    func testAnItemThatGivesNoBytesIsUnreadable() {
+        for item in [nil, "text" as Any, 1 as Any] as [Any?] {
+            XCTAssertThrowsError(try KeychainSecretStore.decode(item)) { XCTAssertTrue($0 is SecretDecodingError) }
+        }
+    }
+
     func testDataThatIsNotUTF8IsAnErrorNotAnEmptySecret() {
         XCTAssertThrowsError(try KeychainSecretStore.decode(Data([0xFF, 0xFE, 0x80]))) {
             XCTAssertEqual($0 as? SecretDecodingError, SecretDecodingError())
