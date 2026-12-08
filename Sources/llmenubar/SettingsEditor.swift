@@ -10,8 +10,12 @@ final class SettingsEditor: ObservableObject {
     typealias Inspector = @Sendable (ServerConfiguration.Config) async -> SplashDerivedState
     private let inspect: Inspector
     let server: ServerManager
+    let paneSelection: SettingsPaneSelection
     private(set) var baseline: ServerConfiguration.Config
-    @Published var selectedPaneRaw = SettingsPane.general.rawValue
+    var selectedPaneRaw: String {
+        get { paneSelection.rawValue }
+        set { paneSelection.rawValue = newValue }
+    }
     @Published var draft: ServerConfiguration.Config
     @Published var derived: SplashDerivedState
     @Published var derivedInputs: SettingsDerivedInputs
@@ -26,11 +30,16 @@ final class SettingsEditor: ObservableObject {
     @Published var statusNoticeIsFailure = false
     @Published var settledFamily: String?
 
-    init(server: ServerManager, inspect: @escaping Inspector = { candidate in
-        await Task.detached(priority: .userInitiated) { SplashDerivedState.compute(for: candidate) }.value
-    }) {
+    init(
+        server: ServerManager,
+        paneSelection: SettingsPaneSelection = SettingsPaneSelection(),
+        inspect: @escaping Inspector = { candidate in
+            await Task.detached(priority: .userInitiated) { SplashDerivedState.compute(for: candidate) }.value
+        }
+    ) {
         self.inspect = inspect
         self.server = server
+        self.paneSelection = paneSelection
         let snapshot = server.configurationSnapshot()
         baseline = snapshot
         draft = snapshot

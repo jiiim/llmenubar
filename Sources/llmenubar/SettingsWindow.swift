@@ -22,15 +22,17 @@ struct SettingsView: View {
     @State var isSettingsVisible = false
     /// Whether the user opened or closed the sampling values; nil leaves it to what is set.
     @State var samplingOpen: Bool?
-    @StateObject private var paneSelection = SettingsPaneSelection()
+    @StateObject private var paneSelection: SettingsPaneSelection
     var selectedPaneRaw: String {
         get { paneSelection.rawValue }
         nonmutating set { paneSelection.rawValue = newValue }
     }
 
     init(server: ServerManager) {
+        let selection = SettingsPaneSelection()
         _server = ObservedObject(wrappedValue: server)
-        _editor = StateObject(wrappedValue: SettingsEditor(server: server))
+        _paneSelection = StateObject(wrappedValue: selection)
+        _editor = StateObject(wrappedValue: SettingsEditor(server: server, paneSelection: selection))
     }
 
     var draft: ServerConfiguration.Config {
@@ -282,10 +284,8 @@ struct SettingsView: View {
             isRefreshingDerivedState = inputs != derivedInputs ||
                 derivedRefreshRevision != completedDerivedRefreshRevision
         }
-        .onChange(of: editor.selectedPaneRaw) { _, pane in selectedPaneRaw = pane }
         .task(id: draftFamily) { await settleFamily() }
-        .onChange(of: selectedPaneRaw) { _, pane in
-            editor.selectedPaneRaw = pane
+        .onChange(of: selectedPaneRaw) { _, _ in
             // A pane whose content is unchanged since it was last shown
             // reports nothing on its return, so fit from what it reported
             // then. A pane that does report has already run by the next
@@ -359,7 +359,6 @@ struct SettingsView: View {
         if let destination = SettingsNavigation.consumePendingPane() {
             selectedPaneRaw = destination.rawValue
         }
-        editor.selectedPaneRaw = selectedPaneRaw
     }
 
     /// Staged edits act from here: one prominent Apply with Revert beside it.

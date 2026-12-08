@@ -6,16 +6,28 @@ import XCTest
 
 @MainActor
 final class SettingsEditorTests: XCTestCase {
-    func testSelectedPaneSurvivesSettingsSceneRecreation() {
+    func testSelectedPaneSurvivesSettingsSceneRecreationWithSingleOwner() {
         let suite = "settings-pane-tests-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let first = SettingsPaneSelection(defaults: defaults)
-        XCTAssertEqual(first.rawValue, SettingsPane.general.rawValue)
-        first.rawValue = SettingsPane.memory.rawValue
-        let reopened = SettingsPaneSelection(defaults: defaults)
-        XCTAssertEqual(reopened.rawValue, SettingsPane.memory.rawValue)
-        reopened.rawValue = SettingsPane.diagnostics.rawValue
+        let server = manager()
+
+        let firstSelection = SettingsPaneSelection(defaults: defaults)
+        let firstEditor = SettingsEditor(server: server, paneSelection: firstSelection, inspect: { _ in .uninspected })
+        XCTAssertEqual(firstEditor.selectedPaneRaw, SettingsPane.general.rawValue)
+
+        // Editor writes go straight through the single SettingsPaneSelection owner.
+        XCTAssertTrue(firstEditor.revealFirstValidationError(in: [.maxMemory: "bad"]))
+        XCTAssertEqual(firstSelection.rawValue, SettingsPane.memory.rawValue)
+        XCTAssertEqual(firstEditor.selectedPaneRaw, SettingsPane.memory.rawValue)
+
+        // Recreating the scene and editor restores the same pane from defaults.
+        let reopenedSelection = SettingsPaneSelection(defaults: defaults)
+        let reopenedEditor = SettingsEditor(server: server, paneSelection: reopenedSelection, inspect: { _ in .uninspected })
+        XCTAssertEqual(reopenedEditor.selectedPaneRaw, SettingsPane.memory.rawValue)
+
+        reopenedSelection.rawValue = SettingsPane.diagnostics.rawValue
+        XCTAssertEqual(reopenedEditor.selectedPaneRaw, SettingsPane.diagnostics.rawValue)
         XCTAssertEqual(SettingsPaneSelection(defaults: defaults).rawValue, SettingsPane.diagnostics.rawValue)
     }
 
