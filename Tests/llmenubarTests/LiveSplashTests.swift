@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright James Martin
 // SPDX-License-Identifier: MIT
 
+import CryptoKit
 import XCTest
 
 @testable import llmenubar
@@ -818,5 +819,99 @@ final class LiveSplashTests: XCTestCase {
         XCTAssertFalse(log.contains(key), "the key must not be written to the log")
         XCTAssertTrue(log.contains("env:  SPLASH_CRASH_TRACE=1 SPLASH_API_KEY=REDACTED"))
         XCTAssertTrue(log.contains("--host 0.0.0.0"))
+    }
+
+    // MARK: - Mirrored Splash source fingerprints
+
+    /// SHA-256 of the Splash 1.7.8 `install/` files whose rules and tables
+    /// LLMenuBar mirrors (offline cache checks, assembly layout, GGUF
+    /// architectures, and model families). Computed from the Splash 1.7.8
+    /// release tarball.
+    private static let verifiedSplashFingerprints: [(file: String, sha256: String)] = [
+        ("hub.py", "d8dcd588dd772c4542a7aa5d6db1375febcada75e98268fefd58eb3c645fceca"),
+        ("upstream.py", "bacf2c9c037993a459b7c6dc06bc152a2d8a8943fc7c359a233dfee0f8a06864"),
+        ("assembly.py", "a5fe21acf2afecbd0bac7dd35d039d6b6922456bcb57bd6503a4c56e47aef410"),
+        ("models.py", "2c27412d8e6e9d7ec35cc3d4d3fb4107970b4f73b7290617fb1f56497b6f5706"),
+        ("gguf.py", "d53789302a2c8ee507bd3039a22264724d471065d0886269aab37679575b29e6"),
+        ("families.py", "e5a919ebbaabce1862de050e18e48993d9106cf9da23ee15370040e9d17a161c"),
+    ]
+
+    /// Locate the `install/` directory holding Splash's Python modules from a
+    /// resolved `SplashLauncher`: desktop app bundle, source checkout, or
+    /// Homebrew cellar (`bin/splash` -> `libexec/install` or script target).
+    static func splashInstallDirectory(for launcher: SplashLauncher) -> URL? {
+        let fm = FileManager.default
+        func isInstallDir(_ url: URL) -> Bool {
+            fm.fileExists(atPath: url.appendingPathComponent("launcher.py").path)
+        }
+        if launcher.kind == .desktopApp, let script = launcher.leadingArguments.last {
+            let dir = URL(fileURLWithPath: script).deletingLastPathComponent()
+            if isInstallDir(dir) { return dir }
+        }
+        let resolved = URL(fileURLWithPath: launcher.executable).resolvingSymlinksInPath()
+        let binDir = resolved.deletingLastPathComponent()
+        for candidate in [
+            binDir.appendingPathComponent("install"),
+            binDir.deletingLastPathComponent().appendingPathComponent("libexec/install"),
+        ] where isInstallDir(candidate) {
+            return candidate
+        }
+        // Fallback: parse `.../install/launcher.py` from a wrapper script.
+        if let text = try? String(contentsOf: resolved, encoding: .utf8),
+           let range = text.range(of: #"/[^"\s']+/install/launcher\.py"#, options: .regularExpression) {
+            let dir = URL(fileURLWithPath: String(text[range])).deletingLastPathComponent()
+            if isInstallDir(dir) { return dir }
+        }
+        return nil
+    }
+
+    static func sha256Hex(of url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func fingerprintMismatches(in installDirectory: URL) -> [String] {
+        var failures: [String] = []
+        for entry in verifiedSplashFingerprints {
+            let fileURL = installDirectory.appendingPathComponent(entry.file)
+            guard let actual = try? sha256Hex(of: fileURL) else {
+                failures.append("\(entry.file): missing or unreadable — re-read before adding this release to `offlineChecksVerified`")
+                continue
+            }
+            if actual != entry.sha256 {
+                failures.append("\(entry.file): SHA-256 changed (\(actual) != \(entry.sha256)) — re-read before adding this release to `offlineChecksVerified`")
+            }
+        }
+        return failures
+    }
+
+    func testMirroredSplashFilesMatchRecordedFingerprints() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"] else {
+            throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to check mirrored Splash source fingerprints")
+        }
+        let launcher = try SplashLauncher.resolve(path: splash).get()
+        let build = SplashBuild.inspecting(launcher: launcher)
+        if let version = build.version, version < SplashVersion(1, 7, 8) {
+            throw XCTSkip("Splash \(build.displayVersion ?? "") predates the 1.7.8 fingerprint baseline")
+        }
+        let installDir = try XCTUnwrap(
+            Self.splashInstallDirectory(for: launcher),
+            "could not locate Splash install/ directory from \(splash)"
+        )
+        let mismatches = Self.fingerprintMismatches(in: installDir)
+        XCTAssertEqual(mismatches, [], mismatches.joined(separator: "\n"))
+    }
+
+    func testFingerprintCheckReportsChangedFileAndGuidance() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmenubar-fingerprint-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data("# changed\n".utf8).write(to: dir.appendingPathComponent("hub.py"))
+
+        let mismatches = Self.fingerprintMismatches(in: dir)
+        XCTAssertEqual(mismatches.count, Self.verifiedSplashFingerprints.count)
+        XCTAssertTrue(mismatches[0].contains("hub.py"))
+        XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
     }
 }
