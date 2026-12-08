@@ -23,8 +23,8 @@ struct LocalNetworkNames: Equatable, Sendable {
     }
 
     /// Lowest-numbered `en` interface first, so Wi-Fi or the built-in Ethernet
-    /// comes before a bridge or a VPN. Only private addresses are offered: the
-    /// others are no use to another device on the network.
+    /// comes before a bridge. Only `en` interfaces with a private address are
+    /// offered.
     private static func firstIPv4() -> String? {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else { return nil }
@@ -56,9 +56,9 @@ struct LocalNetworkNames: Equatable, Sendable {
     }
 
     /// Whether `address` is a dotted-quad IPv4 address in the ranges of RFC 1918:
-    /// 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16. These are the addresses
-    /// another device on the same network can reach; link-local (169.254.0.0/16)
-    /// and public addresses are not.
+    /// 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16. Link-local, carrier-grade
+    /// NAT and public addresses are left out, though some of them can be
+    /// reached, so that what is offered is an address of the local network.
     static func isPrivateIPv4(_ address: String) -> Bool {
         let parts = address.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return false }
