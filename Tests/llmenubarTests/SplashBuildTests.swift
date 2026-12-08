@@ -214,4 +214,12 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(after.hasCachedStatesOption)
         XCTAssertTrue(SplashBuild.unknown.hasCachedStatesOption, "an engine not inspected gets the benefit of the doubt")
     }
+
+    func testUninspectedEngineGetsBenefitOfTheDoubtForWeightsOption() {
+        let before = SplashBuild(identity: .splash(version: "1.7.3"), serveFlags: ["--model", "--state-format"])
+        let after = SplashBuild(identity: .splash(version: "1.7.4"), serveFlags: ["--model", "--state-format", "--weights"])
+        XCTAssertFalse(before.hasWeightsOption, "1.7.3 has no --weights option")
+        XCTAssertTrue(after.hasWeightsOption)
+        XCTAssertTrue(SplashBuild.unknown.hasWeightsOption, "an engine not inspected gets the benefit of the doubt")
+    }
 }
