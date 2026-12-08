@@ -123,17 +123,6 @@ struct ModelStorageView: View {
 struct ModelStorageOutcomeLine: View {
     let report: ModelStorageReport
     var subject: ModelDownloadSubject = .model
-    /// Whether the report came from the offline check, which reads the cache
-    /// the way Splash does with Work offline on.
-    var offline = false
-
-    /// What `.alreadyDownloaded` says. The two checks answer different
-    /// questions: online, whether the files the Hub lists are in the cache, so
-    /// that nothing is to be fetched; offline, whether Splash can start from
-    /// the cache with no network.
-    nonisolated static func downloadedText(offline: Bool) -> String {
-        offline ? "Ready offline" : "Downloaded"
-    }
 
     private static func size(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -145,7 +134,7 @@ struct ModelStorageOutcomeLine: View {
         case .unknown:
             EmptyView()
         case .alreadyDownloaded:
-            Label(Self.downloadedText(offline: offline), systemImage: "checkmark.circle.fill")
+            Label("Downloaded", systemImage: "checkmark.circle.fill")
                 .font(.footnote)
                 .foregroundStyle(.green)
         case .fits(let bytes):
@@ -264,7 +253,7 @@ struct ModelDownloadStatusView: View {
             // is nothing to say.
             Color.clear.frame(height: 0)
             if isNamed, !offline || offlineChecksMatch, let report = result?.report(for: check) {
-                ModelStorageOutcomeLine(report: report, subject: subject, offline: offline)
+                ModelStorageOutcomeLine(report: report, subject: subject)
             }
         }
         .task(id: check) {
