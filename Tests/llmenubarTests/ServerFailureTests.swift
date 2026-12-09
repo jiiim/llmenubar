@@ -152,6 +152,7 @@ final class ServerFailureTests: XCTestCase {
             ("--recalibrate-ane needs the Neural Engine --disable-ane turns off", .memory),
             ("Invalid server configuration: This engine has no --weights option. Update the engine, or clear this setting.", .memory),
             ("Invalid server configuration: This engine has no --activations option. Update the engine, or clear this setting.", .memory),
+            ("Invalid server configuration: --kv-format nvfp4 needs a Qwen4-35B-A3B model", .memory),
             ("Invalid server configuration: This engine has no --ple-file-cache option. Update the engine, or clear this setting.", .memory),
             ("Invalid server configuration: This engine has no --shutdown-timeout option. Update the engine, or clear this setting.", .requests),
             ("Invalid server configuration: This engine has no --draft-revision option. Update the engine, or clear this setting.", .model),
