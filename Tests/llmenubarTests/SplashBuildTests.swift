@@ -82,6 +82,63 @@ final class SplashBuildTests: XCTestCase {
         }
     }
 
+    func testValuesAreReadFromHelp() {
+        let help = """
+        usage: splash serve [-h] --model OWNER/REPO[:VARIANT]
+                            [--ple-memory SIZE] [--ple-file-cache {on,off}]
+                            [--weights {original,auto}]
+                            [--kv-format {int8,bf16,nvfp4}]
+                            [--cached-states {int8,exact}] [--idle-release DURATION]
+
+        options:
+          --ple-file-cache {on,off}
+                                read the scales and biases of an MLX checkpoint's
+          --kv-format {int8,bf16,nvfp4}
+                                target KV cache storage (default: int8)
+          --max-memory SIZE     Metal memory budget, e.g. {not,a,choice list}
+        """
+        let choices = SplashBuild.parseServeChoices(fromHelp: help)
+        XCTAssertEqual(choices["--kv-format"], ["int8", "bf16", "nvfp4"])
+        XCTAssertEqual(choices["--ple-file-cache"], ["on", "off"])
+        XCTAssertEqual(choices["--weights"], ["original", "auto"])
+        XCTAssertEqual(choices["--cached-states"], ["int8", "exact"])
+        XCTAssertNil(choices["--max-memory"], "a brace in a description is not a list")
+        XCTAssertNil(choices["--model"])
+        XCTAssertEqual(SplashBuild.parseServeChoices(fromHelp: "usage: splash serve [--model M]"), [:])
+    }
+
+    func testTheSharedTableRuleFollowsTheReleaseNumber() {
+        func rule(_ version: String) -> SharedTableRule {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model"]).sharedTableRule
+        }
+        XCTAssertEqual(rule("1.7.8"), .q8First)
+        XCTAssertEqual(rule("1.6.1"), .q8First)
+        XCTAssertEqual(rule("1.8.0"), .bf16First)
+        XCTAssertEqual(rule("1.8.1"), .bf16First)
+        // A build between releases may come after the change: the newest rule.
+        XCTAssertEqual(rule("1.7.8-42-g705ad7ac"), .bf16First)
+        XCTAssertEqual(rule("source checkout"), .bf16First)
+        XCTAssertEqual(SplashBuild.unknown.sharedTableRule, .bf16First)
+    }
+
+    func testTheHelpDecidesWhetherTheKVCacheTakesNVFP4() {
+        func build(_ version: String, _ choices: [String: Set<String>] = [:]) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--kv-format"], serveChoices: choices)
+        }
+        let withNVFP4: [String: Set<String>] = ["--kv-format": ["int8", "bf16", "nvfp4"]]
+        let without: [String: Set<String>] = ["--kv-format": ["int8", "bf16"]]
+        XCTAssertTrue(build("1.7.8-42-g705ad7ac", withNVFP4).supportsNVFP4KV, "a build between releases that has it")
+        XCTAssertTrue(build("1.8.0", withNVFP4).supportsNVFP4KV)
+        XCTAssertFalse(build("1.7.8", without).supportsNVFP4KV)
+        XCTAssertFalse(build("1.8.1", without).supportsNVFP4KV, "the list decides over the number")
+        // No list: the release number stands for it.
+        XCTAssertFalse(build("1.7.8").supportsNVFP4KV)
+        XCTAssertFalse(build("1.7.8-42-g705ad7ac").supportsNVFP4KV)
+        XCTAssertTrue(build("1.8.0").supportsNVFP4KV)
+        XCTAssertTrue(build("source checkout").supportsNVFP4KV, "a release not known is left to Splash")
+        XCTAssertTrue(SplashBuild.unknown.supportsNVFP4KV)
+    }
+
     func testSupportsGivesTheBenefitOfTheDoubtOnlyWithoutKnowledge() {
         XCTAssertTrue(SplashBuild.unknown.supports("--anything"))
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.5.0"), serveFlags: []).supports("--anything"))
@@ -119,6 +176,23 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertEqual(build.displayVersion, "1.5.0")
         XCTAssertTrue(build.isSplash)
         XCTAssertEqual(build.serveFlags, ["--model", "--mmproj", "--queue-size"])
+        XCTAssertEqual(build.serveChoices, [:])
+    }
+
+    func testInspectingASplashReadsTheValuesOfAnOption() throws {
+        let path = try makeExecutable("""
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then echo "Splash 1.7.8-42-g705ad7ac"; exit 0; fi
+        if [ "$1" = "serve" ] && [ "$2" = "--help" ]; then
+            echo "usage: splash serve [--model M] [--kv-format {int8,bf16,nvfp4}]"
+            exit 0
+        fi
+        exit 2
+        """)
+
+        let build = SplashBuild.inspecting(path: path)
+        XCTAssertEqual(build.serveChoices["--kv-format"], ["int8", "bf16", "nvfp4"])
+        XCTAssertTrue(build.supportsNVFP4KV)
     }
 
     func testInspectingAnotherProgramSaysSo() throws {

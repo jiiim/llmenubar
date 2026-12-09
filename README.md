@@ -58,7 +58,7 @@ Splash has its own desktop app. LLMenuBar is a menu bar app that runs `splash se
 - macOS 26 or later on an Apple silicon Mac.
 - Splash, installed or built separately: the Splash desktop app, the `splash` command installed with `brew install incoai/tap/splash`, or the `splash` executable from a source checkout. See the [Splash project](https://github.com/incoai/splash) for its requirements.
 
-LLMenuBar 0.0.14 is known to work with Splash 1.6.1 through 1.7.8 and may work with newer releases.
+LLMenuBar 0.0.15 is known to work with Splash 1.6.1 through 1.8.0 and may work with newer releases.
 
 ## Install
 
@@ -116,7 +116,7 @@ The Settings window keeps a draft until you press **Apply**; closing it or press
 - **General**: the `splash` executable or `Splash.app` and its version, general app behavior, whether the Mac may sleep while the engine answers, extra environment variables for the engine, the command preview, and a way to reset all Splash options.
 - **Model**: Hugging Face or local files; a vision projector and draft folder for local files; for a Qwen4 model, a loop adapter, as a folder (Splash 1.7.7 and later) or a Hugging Face repository's folder (1.7.8 and later); a revision, an access token, and a draft folder or a draft repository with an optional revision for Hugging Face, with download status shown under the model, draft repository, and loop adapter fields; the Hugging Face download location and its free space; text-only mode; a chat template of your own; and offline mode.
 - **Server**: whether Splash listens on this Mac only, on every network, or on a UNIX socket, the port, extra hostnames and web origins, and the browser chat page.
-- **Memory**: memory and context limits, how long an idle model stays loaded, streaming from the SSD, how 16-bit weights load, KV-cache, recurrent-state, cached-state, and activation precision, and Neural Engine use and recalibration.
+- **Memory**: memory and context limits, how long an idle model stays loaded, streaming from the SSD, the PLE file cache (Splash 1.8.0 and later), how 16-bit weights load, KV-cache (4-bit for Qwen4-35B-A3B with Splash 1.8.0 and later), recurrent-state, cached-state, and activation precision, and Neural Engine use and recalibration.
 - **SSD Cache**: the cache size, its daily write budget, how far apart it keeps the points of earlier turns, and whether it is kept across restarts.
 - **API**: the OpenAI and Anthropic endpoints to copy, including this Mac's network names when Splash listens on every network, an optional API key (requested in the browser chat sidebar), and the model names clients may request, including local file names.
 - **Requests**: the thinking effort, for requests that set none or for every request, a thinking token limit and the text that ends it, **Strict thinking** for Qwen models whose replies sometimes stop mid-thought (Splash 1.7.8 and later), request limits, how long running requests get when the engine stops, how many requests run at once, how the engine schedules them, and sampling defaults for requests that set none.
@@ -133,7 +133,7 @@ Apart from the engine's own downloads, which Splash makes, LLMenuBar sends two k
 - **The file listing** of the Hugging Face model, draft repository, or loop adapter named in Settings, to tell what is downloaded and how much more space it needs. It is a request for `https://huggingface.co/api/models/OWNER/REPO/revision/REVISION?blobs=true`.
 - **The token check** under the access token field, which asks `https://huggingface.co/api/whoami-v2` whether Hugging Face accepts the token.
 
-The access token goes only to `huggingface.co`, in an `Authorization` header, and a redirect to any other host drops it. **Work offline** on the Model pane stops both requests. With it on, the token is not checked. The status lines read the download folder on this Mac with Splash 1.7.8, and are left out with any other release, whose offline rules LLMenuBar has not read.
+The access token goes only to `huggingface.co`, in an `Authorization` header, and a redirect to any other host drops it. **Work offline** on the Model pane stops both requests. With it on, the token is not checked. The status lines read the download folder on this Mac with Splash 1.7.8 or 1.8.0, and are left out with any other release, whose offline rules LLMenuBar has not read.
 
 ## Loop Adapters
 

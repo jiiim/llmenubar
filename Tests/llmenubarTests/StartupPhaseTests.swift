@@ -24,6 +24,15 @@ final class StartupPhaseTests: XCTestCase {
         XCTAssertEqual(StartupPhase.detect(logTail: log), .downloading(.init(repository: "unsloth/Qwen3.8-27B-GGUF", totalBytes: 21_980_000_000)))
     }
 
+    func testSplash180AnnouncesAnUpdateFromACachedCopyAsADownload() {
+        let log = header
+            + "Updating model.gguf from 85a51187d937's copy: 2.10 GB of its 21.98 GB changed.\n"
+        XCTAssertEqual(StartupPhase.detect(logTail: log), .downloading(.init(totalBytes: 2_100_000_000)))
+        // The fallback lines announce no download of their own.
+        let whole = header + "Most of model.gguf changed since 85a51187d937; downloading it whole.\n"
+        XCTAssertEqual(StartupPhase.detect(logTail: whole), .starting)
+    }
+
     func testAProgressBarBelowAHundredPercentIsADownload() {
         let log = header
             + "Fetching 1 file(s), 21.98 GB, from unsloth/Qwen3.8-27B-GGUF@4af51b3542f7; cached files are reused.\n\n"

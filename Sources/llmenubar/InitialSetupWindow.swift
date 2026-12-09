@@ -71,6 +71,15 @@ struct InitialSetupView: View {
     @State private var isFront = false
     /// What the chosen executable reported when it was checked.
     @State private var chosenBuild = SplashBuild.unknown
+
+    /// The installation Splash already has for the model typed, which a status
+    /// that counts what is left to download needs (it keeps its n-gram table).
+    private var installedSelection: SplashInstallation.Selection? {
+        var config = ServerConfiguration.Config()
+        config.splashPath = splashPath
+        config.huggingFaceModel = huggingFaceModel
+        return SplashInstallation.selection(for: config)
+    }
     private let searchesForInstalls: Bool
     @State private var splashError: String?
     @State private var isCheckingSplash = false
@@ -517,7 +526,9 @@ struct InitialSetupView: View {
                         languageOnly: false,
                         setting: modelCacheDirectory,
                         environmentText: "",
-                        token: huggingFaceToken
+                        token: huggingFaceToken,
+                        installedSelection: installedSelection,
+                        tableRule: chosenBuild.sharedTableRule
                     )
                     Text("For example unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M. The engine downloads it on the first start.")
                         .font(.footnote)

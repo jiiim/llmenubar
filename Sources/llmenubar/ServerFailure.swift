@@ -114,7 +114,8 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         }
         // The flags, not the words: a bad weights file is about the model.
         if lowercased.contains("cached") || lowercased.contains("--weights")
-            || lowercased.contains("--activations") {
+            || lowercased.contains("--activations")
+            || lowercased.contains("--ple-file-cache") {
             return .memory
         }
         if lowercased.contains("reasoning") || lowercased.contains("thinking")

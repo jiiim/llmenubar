@@ -51,6 +51,17 @@ extension SettingsView {
                     prompt: "Auto",
                     note: "RAM row cache of the PLE table of a Qwen3.8-Flash-Next or Qwen4-35B-A3B model, such as 2G. Use off to load the whole table."
                 )
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("PLE file cache", selection: $editor.draft.pleFileCache) {
+                        ForEach(ServerConfiguration.PLEFileCache.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Text("Reads the scales and biases of an MLX checkpoint's PLE table through the macOS file cache while the Mac has room, so a row the row cache lacks takes one SSD read instead of three. Those pages, about 1.3 GB for Qwen4-35B-A3B, are outside the memory limit and are dropped when memory is short. A GGUF's rows are read without it either way. Needs Splash 1.8.0 or later.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let error = validationErrors[.pleFileCache] {
+                        validationLabel(error, for: .pleFileCache)
+                    }
+                }
                 textRow(
                     "Sparse KV memory",
                     text: $editor.draft.sparseKVMemory,
@@ -78,7 +89,7 @@ extension SettingsView {
                     Picker("KV cache", selection: $editor.draft.kvFormat) {
                         ForEach(ServerConfiguration.KVFormat.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    .help("How the model keeps what it has read. 16-bit takes twice the memory.")
+                    .help("How the model keeps what it has read. 16-bit takes twice the memory. 4-bit takes about 0.6 times the default, for Qwen4-35B-A3B only.")
                     if let error = validationErrors[.kvFormat] {
                         validationLabel(error, for: .kvFormat)
                     }

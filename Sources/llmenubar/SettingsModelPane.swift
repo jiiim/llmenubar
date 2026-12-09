@@ -42,7 +42,8 @@ extension SettingsView {
                                 token: draft.huggingFaceToken,
                                 offline: draft.offline,
                                 offlineChecksMatch: derived.build.offlineChecksMatch,
-                                installedSelection: SplashInstallation.selection(for: draft)
+                                installedSelection: SplashInstallation.selection(for: draft),
+                                tableRule: derived.build.sharedTableRule
                             ))
                         },
                         trailing: {
@@ -86,7 +87,8 @@ extension SettingsView {
                                 token: draft.huggingFaceToken,
                                 offline: draft.offline,
                                 offlineChecksMatch: derived.build.offlineChecksMatch,
-                                installedSelection: SplashInstallation.selection(for: draft)
+                                installedSelection: SplashInstallation.selection(for: draft),
+                                tableRule: derived.build.sharedTableRule
                             ))
                         },
                         trailing: {

@@ -82,6 +82,7 @@ struct SplashDerivedState: Equatable, Sendable {
             revision: config.revision,
             languageOnly: config.languageOnly,
             installationLink: installationLink,
+            tableRule: build.sharedTableRule,
             in: cache
            ) {
             issues[.huggingFaceModel] = offlineMessage(for: .huggingFaceModel)
@@ -223,7 +224,7 @@ extension ServerConfiguration.Config {
         case languageOnly, offline
         case modelCacheDirectory, chatTemplatePath
         case host, port, allowedHosts, allowedOrigins, chatPageEnabled, apiKey, huggingFaceToken
-        case maxMemory, maxContext, pleMemory, expertMemory, sparseKVMemory, idleRelease
+        case maxMemory, maxContext, pleMemory, pleFileCache, expertMemory, sparseKVMemory, idleRelease
         case weights, kvFormat, stateFormat, activations, cachedStates, disableANE, recalibrateANE
         case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, persistentCache, cacheDirectory
         case servedModelNames, announceServedName, reasoningEffort, thinkingTokenBudget, thinkingEndText, strictThinking
@@ -377,6 +378,15 @@ extension ServerConfiguration.Config {
         }
         check(pleMemory, .pleMemory, "Use auto, off, or a size such as 2G.", &errors) {
             SplashOptionValues.isAuto($0) || $0.lowercased() == "off" || SplashOptionValues.byteCount($0) != nil
+        }
+        if kvFormat == .nvfp4 {
+            if !derived.build.supportsNVFP4KV {
+                fail(.kvFormat, "This engine has no 4-bit KV cache. Update the engine, or choose another KV cache.")
+            } else if !derived.leavesModelIdentityToSplash,
+                      !ModelFamily.allowsLoopAdapter(self, localIdentity: derived.localModelIdentity) {
+                // Splash refuses it when it starts the model.
+                fail(.kvFormat, "The 4-bit KV cache runs on a Qwen4-35B-A3B model only. Choose another KV cache.")
+            }
         }
         check(expertMemory, .expertMemory, "Use auto, off, or a size such as 16G.", &errors) {
             SplashOptionValues.isAuto($0) || $0.lowercased() == "off" || SplashOptionValues.byteCount($0) != nil
@@ -535,6 +545,7 @@ extension ServerConfiguration.Config {
         add(.maxMemory, "--max-memory", when: hasText(maxMemory))
         add(.maxContext, "--max-context", when: hasText(maxContext))
         add(.pleMemory, "--ple-memory", when: hasText(pleMemory))
+        add(.pleFileCache, "--ple-file-cache", when: pleFileCache != .standard)
         add(.expertMemory, "--expert-memory", when: hasText(expertMemory))
         add(.sparseKVMemory, "--sparse-kv-memory", when: hasText(sparseKVMemory))
         add(.weights, "--weights", when: weights != .standard)

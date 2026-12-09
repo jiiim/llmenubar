@@ -952,12 +952,15 @@ final class ConfigurationValidationTests: XCTestCase {
             atPath: assembly.appendingPathComponent("target/model-Q4.gguf").path,
             withDestinationPath: snapFile.path
         )
+        var recorded = stat()
+        XCTAssertEqual(stat(assembly.appendingPathComponent("target/model-Q4.gguf").path, &recorded), 0)
         let manifest: [String: Any] = [
             "version": 1,
             "model": "o/qwen4-GGUF:Q4",
             "family": "Qwen4-35B-A3B",
             "target_format": "gguf",
             "vision_format": "none",
+            "metadata": String(repeating: "a", count: 64),
             "sources": [
                 "target": ["repo": "o/qwen4-GGUF", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
                 "draft": ["repo": "o/draft", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
@@ -966,6 +969,9 @@ final class ConfigurationValidationTests: XCTestCase {
                 "target/model-Q4.gguf": [
                     "path": snapFile.path,
                     "bytes": payload.count,
+                    "mtime_ns": Int64(recorded.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_mtimespec.tv_nsec),
+                    "ctime_ns": Int64(recorded.st_ctimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_ctimespec.tv_nsec),
+                    "digest": String(repeating: "b", count: 40),
                 ],
             ],
         ]
@@ -1004,9 +1010,11 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: readBuild).count, 3, "nothing cached")
 
         let flags: Set<String> = ["--model", "--strict-thinking"]
+        let release180 = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
+        XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: release180).count, 3, "1.8.0 was read too")
         for build in [
             SplashBuild(identity: .splash(version: "1.7.9"), serveFlags: flags),
-            SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags),
+            SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "1.7.8-42-g705ad7ac"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "source checkout"), serveFlags: flags),
@@ -1017,6 +1025,55 @@ final class ConfigurationValidationTests: XCTestCase {
                 SplashDerivedState.offlineIssues(for: config, build: build).isEmpty,
                 "\(build.displayVersion ?? "unknown"): Splash decides"
             )
+        }
+    }
+
+    func testTheFourBitKVCacheNeedsSplash180AndAQwen4Model() {
+        var config = valid()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.kvFormat = .nvfp4
+        XCTAssertEqual(ServerConfiguration.KVFormat.nvfp4.title, "4-bit (NVFP4)")
+        XCTAssertEqual(ServerConfiguration.KVFormat.nvfp4.argument, "nvfp4")
+        XCTAssertEqual(SettingsPane.containing(.kvFormat), .memory)
+        XCTAssertNil(config.validationErrors()[.kvFormat], "an engine not inspected")
+
+        let flags: Set<String> = ["--model", "--port", "--host", "--kv-format"]
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: flags)
+        XCTAssertTrue(config.validationErrors(derived: derived)[.kvFormat]?.contains("Update the engine") == true)
+        derived.build = SplashBuild(identity: .splash(version: "1.7.8-42-g705ad7ac"), serveFlags: flags)
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.kvFormat], "a build before 1.8.0 may lack it")
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat])
+        derived.build = SplashBuild(identity: .splash(version: "source checkout"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "a checkout is left to Splash")
+        derived.build = SplashBuild(
+            identity: .splash(version: "1.7.8-42-g705ad7ac"), serveFlags: flags,
+            serveChoices: ["--kv-format": ["int8", "bf16", "nvfp4"]]
+        )
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "its help lists nvfp4")
+        derived.build = SplashBuild(
+            identity: .splash(version: "1.8.0"), serveFlags: flags,
+            serveChoices: ["--kv-format": ["int8", "bf16"]]
+        )
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.kvFormat], "its help does not")
+
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
+        for model in ["unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M",
+                      "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0",
+                      "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0", "prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0"] {
+            config.huggingFaceModel = model
+            XCTAssertTrue(
+                config.validationErrors(derived: derived)[.kvFormat]?.contains("Qwen4-35B-A3B") == true,
+                model
+            )
+        }
+        config.huggingFaceModel = "someone/my-finetune-GGUF:Q4_K_M"
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "an unknown family is left to Splash")
+        for format in [ServerConfiguration.KVFormat.standard, .int8, .bf16] {
+            config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+            config.kvFormat = format
+            XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "\(format)")
         }
     }
 
@@ -1101,6 +1158,7 @@ final class ConfigurationValidationTests: XCTestCase {
             config.maxMemory = "32G"
             config.maxContext = "128K"
             config.pleMemory = "4G"
+            config.pleFileCache = .on
             config.expertMemory = "8G"
             config.sparseKVMemory = "2G"
             config.weights = .auto
@@ -1182,9 +1240,29 @@ final class ConfigurationValidationTests: XCTestCase {
             "--verify-rows", "--persistent-cache", "--cache-dir", "--max-cache-disk",
             "--language-only", "--offline", "--idle-release", "--no-webui", "--allow-idle-sleep",
             "--announce-served-name", "--served-model-name", "--max-context", "--max-request-size",
-            "--model-dir", "--max-memory",
+            "--model-dir", "--max-memory", "--ple-file-cache",
         ]
         XCTAssertTrue(expected.isSubset(of: allChecked), "missing: \(expected.subtracting(allChecked))")
+    }
+
+    func testThePLEFileCacheNeedsAnEngineThatTakesIt() {
+        var config = valid()
+        config.pleFileCache = .on
+        XCTAssertEqual(ServerConfiguration.PLEFileCache.standard.argument, nil)
+        XCTAssertEqual(ServerConfiguration.PLEFileCache.on.argument, "on")
+        XCTAssertEqual(ServerConfiguration.PLEFileCache.off.argument, "off")
+        XCTAssertEqual(SettingsPane.containing(.pleFileCache), .memory)
+        XCTAssertNil(config.validationErrors()[.pleFileCache], "an engine not inspected")
+
+        let flags: Set<String> = ["--model", "--port", "--host"]
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: flags)
+        XCTAssertTrue(config.validationErrors(derived: derived)[.pleFileCache]?.contains("--ple-file-cache") == true)
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags.union(["--ple-file-cache"]))
+        XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache])
+        config.pleFileCache = .standard
+        derived.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache], "unset is not checked")
     }
 
     func testDisableANEAndDefaultReasoningEffortAreCheckedAgainstBuildCapabilities() {

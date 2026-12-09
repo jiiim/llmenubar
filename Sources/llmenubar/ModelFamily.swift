@@ -31,11 +31,11 @@ enum ModelFamily {
         return isQwen4Name(name)
     }
 
-    /// Whether `config` may use a Qwen4 loop adapter: true for known Qwen4
-    /// models and for models whose family cannot be told from their name or
-    /// local metadata (such as renamed GGUFs or fine-tunes, which defer to
-    /// Splash); false when no model is named or when the name identifies
-    /// another Splash family.
+    /// Whether `config` may use a Qwen4 loop adapter or the 4-bit KV cache:
+    /// true for known Qwen4 models and for models whose family cannot be told
+    /// from their name or local metadata (such as renamed GGUFs or
+    /// fine-tunes, which defer to Splash); false when no model is named or
+    /// when the name identifies another Splash family.
     static func allowsLoopAdapter(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
         guard let name = name(of: config, localIdentity: localIdentity) else { return false }
         if isQwen4Name(name) { return true }
@@ -125,10 +125,12 @@ enum ModelFamily {
     }
 
     /// Whether `name` clearly identifies one of Splash's non-looping families
-    /// (Qwen3.x, Qwen4Exp / Flash-Next, Ornith, Inkling, Flint).
+    /// (Qwen3.x, Qwen4Exp / Flash-Next, Ornith, Inkling, Flint, and Ternary Bonsai,
+    /// whose GGUFs are `qwen35` and so the Qwen3.8-27B family).
     private static func isKnownNonQwen4Name(_ name: String) -> Bool {
         name.contains("qwen3")
             || name.contains("inkling")
+            || name.contains("bonsai")
             || name.range(of: #"qwen4[-_ ]?exp"#, options: .regularExpression) != nil
             || name.range(of: #"(?:^|[^a-z0-9])flint(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
             || name.range(of: #"(?:^|[^a-z0-9])ornith(?:$|[^a-z0-9])"#, options: .regularExpression) != nil

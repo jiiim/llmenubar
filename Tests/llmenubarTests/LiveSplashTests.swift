@@ -166,6 +166,8 @@ final class LiveSplashTests: XCTestCase {
         sampling.applySampling("temperature=0.7")
         var recalibrate = base
         recalibrate.recalibrateANE = true
+        var pleFileCache = base
+        pleFileCache.pleFileCache = .on
 
         let cases: [(name: String, config: ServerConfiguration.Config, flag: String,
                      field: ServerConfiguration.Config.Field)] = [
@@ -183,6 +185,7 @@ final class LiveSplashTests: XCTestCase {
             ("concurrent requests", concurrent, "--max-concurrent-requests", .maxConcurrentRequests),
             ("sampling defaults", sampling, "--sampling-default", .samplingTemperature),
             ("recalibrate the Neural Engine", recalibrate, "--recalibrate-ane", .recalibrateANE),
+            ("PLE file cache", pleFileCache, "--ple-file-cache", .pleFileCache),
         ]
         for item in cases {
             let flagged = item.config.validationErrors(derived: derived)[item.field]
@@ -195,6 +198,17 @@ final class LiveSplashTests: XCTestCase {
             requestsWithoutOne.validationErrors(derived: derived)[.reasoningEffort],
             "an effort for requests that set none is older than 1.7.0 and needs nothing new"
         )
+
+        // The 4-bit KV cache is flagged only where the engine's help does not
+        // list it among the values of `--kv-format`.
+        var fourBit = base
+        fourBit.kvFormat = .nvfp4
+        let listed = derived.build.serveChoices["--kv-format"]?.contains("nvfp4") == true
+        XCTAssertEqual(
+            fourBit.validationErrors(derived: derived)[.kvFormat] == nil, listed,
+            "4-bit KV cache on Splash \(derived.build.displayVersion ?? "?"), help lists it: \(listed)"
+        )
+        XCTAssertEqual(derived.build.supportsNVFP4KV, listed)
     }
 
     /// What the app accepts for the options of 1.7.1 is what Splash's own
@@ -823,17 +837,18 @@ final class LiveSplashTests: XCTestCase {
 
     // MARK: - Mirrored Splash source fingerprints
 
-    /// SHA-256 of the Splash 1.7.8 `install/` files whose rules and tables
+    /// SHA-256 of the Splash 1.8.0 `install/` files whose rules and tables
     /// LLMenuBar mirrors (offline cache checks, assembly layout, GGUF
-    /// architectures, and model families). Computed from the Splash 1.7.8
-    /// release tarball.
+    /// architectures, and model families). Computed from the files at the
+    /// Splash 1.8.0 tag; 1.7.8's `assembly.py`, `models.py` and `gguf.py`
+    /// have the same digests.
     private static let verifiedSplashFingerprints: [(file: String, sha256: String)] = [
-        ("hub.py", "d8dcd588dd772c4542a7aa5d6db1375febcada75e98268fefd58eb3c645fceca"),
-        ("upstream.py", "bacf2c9c037993a459b7c6dc06bc152a2d8a8943fc7c359a233dfee0f8a06864"),
+        ("hub.py", "9cb295bf06666bb9b9f1170f9ec6649765071d72cafc6f43ab5d823434a4dad0"),
+        ("upstream.py", "cb76c29830e640522ca724dab276a4acddde997fc116c987b1517a4e0c062412"),
         ("assembly.py", "a5fe21acf2afecbd0bac7dd35d039d6b6922456bcb57bd6503a4c56e47aef410"),
         ("models.py", "2c27412d8e6e9d7ec35cc3d4d3fb4107970b4f73b7290617fb1f56497b6f5706"),
         ("gguf.py", "d53789302a2c8ee507bd3039a22264724d471065d0886269aab37679575b29e6"),
-        ("families.py", "e5a919ebbaabce1862de050e18e48993d9106cf9da23ee15370040e9d17a161c"),
+        ("families.py", "aa11521dae304434176f055dc4a928dc9c49598e643387c40a18353ba2172691"),
     ]
 
     /// Locate the `install/` directory holding Splash's Python modules from a
@@ -891,8 +906,8 @@ final class LiveSplashTests: XCTestCase {
         }
         let launcher = try SplashLauncher.resolve(path: splash).get()
         let build = SplashBuild.inspecting(launcher: launcher)
-        if let version = build.version, version < SplashVersion(1, 7, 8) {
-            throw XCTSkip("Splash \(build.displayVersion ?? "") predates the 1.7.8 fingerprint baseline")
+        if let version = build.version, version < SplashVersion(1, 8, 0) {
+            throw XCTSkip("Splash \(build.displayVersion ?? "") predates the 1.8.0 fingerprint baseline")
         }
         let installDir = try XCTUnwrap(
             Self.splashInstallDirectory(for: launcher),

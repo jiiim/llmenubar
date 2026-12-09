@@ -55,7 +55,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
             return .model
         case .host, .port, .allowedHosts, .allowedOrigins, .chatPageEnabled:
             return .server
-        case .maxMemory, .maxContext, .pleMemory, .expertMemory, .sparseKVMemory, .idleRelease,
+        case .maxMemory, .maxContext, .pleMemory, .pleFileCache, .expertMemory, .sparseKVMemory, .idleRelease,
              .weights, .kvFormat, .stateFormat, .activations, .cachedStates, .disableANE, .recalibrateANE:
             return .memory
         case .maxCacheDisk, .maxCacheDiskWrites, .cacheHistorySpacing, .persistentCache, .cacheDirectory:

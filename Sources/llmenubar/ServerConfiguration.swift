@@ -77,8 +77,17 @@ final class ServerConfiguration {
         case local
     }
 
+    /// How the target model's KV cache is stored: Splash's `--kv-format`.
+    /// `nvfp4`, from Splash 1.8.0, is for Qwen4-35B-A3B alone.
     enum KVFormat: String, Codable, CaseIterable, Equatable {
-        case standard, int8, bf16
+        case standard, int8, bf16, nvfp4
+        var argument: String? { self == .standard ? nil : rawValue }
+    }
+
+    /// Whether the scales and biases of a streamed PLE table are read through
+    /// the macOS file cache: Splash's `--ple-file-cache`, from 1.8.0.
+    enum PLEFileCache: String, Codable, CaseIterable, Equatable {
+        case standard, on, off
         var argument: String? { self == .standard ? nil : rawValue }
     }
 
@@ -182,6 +191,7 @@ final class ServerConfiguration {
         var maxMemory = ""
         var maxContext = ""
         var pleMemory = ""
+        var pleFileCache: PLEFileCache = .standard
         var expertMemory = ""
         var sparseKVMemory = ""
         var weights: Weights = .standard
@@ -763,6 +773,7 @@ extension ServerConfiguration.Config {
         maxMemory = c.value(.maxMemory, d.maxMemory)
         maxContext = c.value(.maxContext, d.maxContext)
         pleMemory = c.value(.pleMemory, d.pleMemory)
+        pleFileCache = c.value(.pleFileCache, d.pleFileCache)
         expertMemory = c.value(.expertMemory, d.expertMemory)
         sparseKVMemory = c.value(.sparseKVMemory, d.sparseKVMemory)
         weights = c.value(.weights, d.weights)

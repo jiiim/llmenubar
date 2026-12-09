@@ -88,6 +88,13 @@ enum StartupPhase: Equatable, Sendable {
         pattern: #"^Downloading ([^:\s]+): ([0-9.]+) of ([0-9.]+) GB \((\d{1,3})%\)"#
     )
 
+    // Splash 1.8.0 updates a weight file from an earlier commit's cached copy
+    // and says so before it fetches the changed bytes:
+    // `Updating model.gguf from 85a51187d937's copy: 2.10 GB of its 21.98 GB changed.`
+    private static let updatePattern = try! NSRegularExpression(
+        pattern: #"^Updating \S+ from \w+'s copy: ([0-9.]+) GB of its [0-9.]+ GB changed"#
+    )
+
     /// The phase the end of an engine's output shows. `logTail` is the last
     /// part of the log; only the current launch counts. The latest line wins:
     /// a download whose bar is the last thing written is under way, and any
@@ -126,6 +133,10 @@ enum StartupPhase: Equatable, Sendable {
         let latestFetch = segments.reversed().lazy.compactMap(fetch(in:)).first
 
         if let download = fetch(in: last) { return .downloading(download) }
+        if let match = firstMatch(updatePattern, in: last),
+           let size = number(match, in: last).flatMap(Double.init) {
+            return .downloading(Download(totalBytes: Self.bytes(gigabytes: size)))
+        }
         if let match = firstMatch(progressPattern, in: last),
            let percent = number(match, in: last, at: 4).flatMap(Int.init), percent < 100 {
             let repository = number(match, in: last, at: 1)

@@ -145,6 +145,27 @@ enum ModelCache {
         return revisions.contains { FileManager.default.fileExists(atPath: "\(snapshots)/\($0)/\(file)") }
     }
 
+    /// Whether Splash 1.8.0 may update `file` of `repository` from an older
+    /// commit's copy, fetching only what changed (`install/delta.py:update`):
+    /// a weight file (`.gguf`, `.safetensors`) stored in LFS (the Hub gives its
+    /// SHA-256), which a snapshot of another commit holds. Whether it does depends
+    /// on how much of the file changed, and on the disk.
+    static func mayUpdateFromAnotherCommit(
+        _ file: HubFile, of repository: String, in cache: String, besides commit: String?
+    ) -> Bool {
+        guard file.name.hasSuffix(".gguf") || file.name.hasSuffix(".safetensors"),
+              let hash = file.hash, hash.count == 64, hash.allSatisfy({ $0.isASCII && $0.isHexDigit })
+        else { return false }
+        let snapshots = "\(cache)/\(repositoryFolder(repository))/snapshots"
+        guard let revisions = try? FileManager.default.contentsOfDirectory(atPath: snapshots) else { return false }
+        return revisions.contains { revision in
+            var isDirectory: ObjCBool = false
+            return isCommitHash(revision) && revision.lowercased() != commit?.lowercased()
+                && FileManager.default.fileExists(atPath: "\(snapshots)/\(revision)/\(file.name)", isDirectory: &isDirectory)
+                && !isDirectory.boolValue
+        }
+    }
+
     /// Whether the cache already holds `file` of `repository`: its blob, by the
     /// name the Hub gives it, with the size the Hub gives it, or else the file
     /// at the revision named. The same bytes stay in one blob when a repository
@@ -428,10 +449,11 @@ enum ModelCache {
         files names: [String],
         model: String,
         variant: String?,
-        languageOnly: Bool
+        languageOnly: Bool,
+        tableRule: SharedTableRule
     ) -> Bool {
         let hubFiles = names.map { HubFile(name: $0, bytes: nil) }
-        let weights = HubModelFiles.selectGGUF(in: hubFiles, variant: variant)
+        let weights = HubModelFiles.selectGGUF(in: hubFiles, variant: variant, tableRule: tableRule)
         guard !weights.isEmpty, HubModelFiles.isWhole(weights) else { return false }
         guard !languageOnly else { return true }
         let needsProjector: Bool
@@ -452,6 +474,7 @@ enum ModelCache {
         revision: String = "",
         languageOnly: Bool = false,
         installationLink: String? = nil,
+        tableRule: SharedTableRule = .bf16First,
         in cache: String
     ) -> Bool {
         guard let parsed = HubModelFiles.parse(model) else { return false }
@@ -477,7 +500,8 @@ enum ModelCache {
                 files: names,
                 model: model,
                 variant: parsed.variant,
-                languageOnly: languageOnly
+                languageOnly: languageOnly,
+                tableRule: tableRule
             )
         }
     }

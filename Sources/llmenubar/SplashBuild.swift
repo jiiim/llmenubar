@@ -50,6 +50,10 @@ struct SplashBuild: Equatable, Sendable {
     /// Every `--option` named in `splash serve --help`. Empty when it could
     /// not be read.
     var serveFlags: Set<String>
+    /// The values `splash serve --help` lists for the options that take one of
+    /// a few, such as `--kv-format {int8,bf16}`. An option whose help lists none
+    /// has no entry.
+    var serveChoices: [String: Set<String>] = [:]
 
     static let unknown = SplashBuild(identity: .unknown, serveFlags: [])
 
@@ -100,7 +104,7 @@ struct SplashBuild: Equatable, Sendable {
     /// The Splash releases whose offline rules and installed-model layout the
     /// offline checks were read from. A later release may have changed either,
     /// so for any other build those checks stay silent and Splash decides.
-    static let offlineChecksVerified: Set<String> = ["1.7.8"]
+    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0"]
 
     /// Whether the offline checks (what is downloaded, and so what Apply
     /// refuses while working offline) match this build. False for a build
@@ -111,11 +115,35 @@ struct SplashBuild: Equatable, Sendable {
         return Self.offlineChecksVerified.contains(displayVersion)
     }
 
+    /// How this engine chooses among a repository's shared n-gram tables. A
+    /// release before 1.8.0 follows 1.7.8; any other build, one between
+    /// releases or not inspected included, follows the newest rule.
+    var sharedTableRule: SharedTableRule {
+        guard let version, let text = displayVersion, !text.contains("-"),
+              version < SplashVersion(1, 8, 0)
+        else { return .bf16First }
+        return .q8First
+    }
+
     /// Whether `--loop-adapter` takes `OWNER/REPO:FOLDER`. Release 1.7.8 added
     /// that and `--strict-thinking` together, and the help's list of options
     /// does not say what values one takes, so the second option stands for the
     /// first.
     var supportsHubLoopAdapter: Bool { supports("--strict-thinking") }
+
+    /// The release that added `--kv-format nvfp4`, for an engine whose help
+    /// lists no values for `--kv-format`.
+    static let nvfp4KVRelease = SplashVersion(1, 8, 0)
+
+    /// Whether `--kv-format` takes `nvfp4`. The values the help lists decide,
+    /// whatever the release number says, as a build between releases may have
+    /// it. Without a list, the release number stands for it, and an engine
+    /// whose release is not known is given the benefit of the doubt; the
+    /// launch reports a value it refuses.
+    var supportsNVFP4KV: Bool {
+        if let values = serveChoices["--kv-format"] { return values.contains("nvfp4") }
+        return version == nil || isAtLeast(Self.nvfp4KVRelease)
+    }
 
     // MARK: Parsing
 
@@ -153,6 +181,23 @@ struct SplashBuild: Equatable, Sendable {
         return flags
     }
 
+    private static let choicesPattern = try! NSRegularExpression(
+        pattern: "(?<![A-Za-z0-9-])(--[a-z][a-z0-9]*(?:-[a-z0-9]+)*) \\{([^{}\\s]+)\\}"
+    )
+
+    /// The values the help lists in braces after an option, `--kv-format
+    /// {int8,bf16}`, which it gives in the usage and again with the option.
+    static func parseServeChoices(fromHelp help: String) -> [String: Set<String>] {
+        var choices: [String: Set<String>] = [:]
+        for match in choicesPattern.matches(in: help, range: NSRange(help.startIndex..., in: help)) {
+            guard let flag = Range(match.range(at: 1), in: help), let list = Range(match.range(at: 2), in: help)
+            else { continue }
+            let values = help[list].split(separator: ",").map(String.init)
+            choices[String(help[flag]), default: []].formUnion(values)
+        }
+        return choices
+    }
+
     // MARK: Inspection
 
     /// Run the executable and read what it reports. Blocks for at most a few
@@ -174,8 +219,12 @@ struct SplashBuild: Equatable, Sendable {
             return SplashBuild(identity: identity, serveFlags: [])
         }
         let help = ask(["serve", "--help"])
-        let flags = help.flatMap { $0.status == 0 ? parseServeFlags(fromHelp: $0.output) : nil } ?? []
-        return SplashBuild(identity: identity, serveFlags: flags)
+        let text = help.flatMap { $0.status == 0 ? $0.output : nil }
+        return SplashBuild(
+            identity: identity,
+            serveFlags: text.map(parseServeFlags(fromHelp:)) ?? [],
+            serveChoices: text.map(parseServeChoices(fromHelp:)) ?? [:]
+        )
     }
 
     struct CommandOutput: Sendable {

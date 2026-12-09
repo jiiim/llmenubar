@@ -72,6 +72,7 @@ enum SplashCommand {
         valued("--max-memory", config.maxMemory, into: &args)
         valued("--max-context", config.maxContext, into: &args)
         valued("--ple-memory", config.pleMemory, into: &args)
+        if let cache = config.pleFileCache.argument { args += ["--ple-file-cache", cache] }
         valued("--expert-memory", config.expertMemory, into: &args)
         valued("--sparse-kv-memory", config.sparseKVMemory, into: &args)
         if let weights = config.weights.argument { args += ["--weights", weights] }

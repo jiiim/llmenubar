@@ -267,6 +267,24 @@ final class ModelCacheTests: XCTestCase {
         )
     }
 
+    func testSplash178TakesTheQ8TableAndHasNoTableEnding() {
+        func names(_ files: [String], _ variant: String) -> [String] {
+            HubModelFiles.needed(
+                from: files.map { HubFile(name: $0, bytes: 1) }, variant: variant, languageOnly: true,
+                tableRule: .q8First
+            ).map(\.name)
+        }
+        let q4 = "M-Q4-00001-of-00002.gguf"
+        let both = ["ngram/M-ngram-BF16.gguf", "ngram/M-ngram-Q8_0.gguf"]
+        XCTAssertEqual(names([q4] + both, "Q4"), [q4, "ngram/M-ngram-Q8_0.gguf"], "Q8_0 over BF16")
+        XCTAssertEqual(names([q4, "ngram/M-ngram-BF16.gguf"], "Q4"), [q4, "ngram/M-ngram-BF16.gguf"], "the only table")
+        XCTAssertEqual(
+            names([q4, "ngram/M-ngram-F16.gguf", "ngram/M-ngram-BF16.gguf"], "Q4"), [q4],
+            "several tables and no Q8_0: none, where 1.8.0 takes BF16"
+        )
+        XCTAssertEqual(names([q4] + both, "Q4-ngram-BF16"), [], "1.7.8 has no -ngram-TYPE ending")
+    }
+
     func testASplitGGUFWithoutItsLastPartTakesTheSharedTable() {
         func names(_ files: [String], _ variant: String) -> [String] {
             HubModelFiles.needed(from: files.map { HubFile(name: $0, bytes: 1) }, variant: variant, languageOnly: true)
@@ -275,14 +293,32 @@ final class ModelCacheTests: XCTestCase {
         let q4 = "M-Q4-00001-of-00002.gguf"
         let q8 = "M-Q8_0-00001-of-00002.gguf"
         let tables = ["ngram/M-ngram-BF16.gguf", "ngram/M-ngram-Q8_0.gguf"]
-        XCTAssertEqual(names([q4, q8] + tables, "Q4"), [q4, "ngram/M-ngram-Q8_0.gguf"])
-        XCTAssertEqual(names([q4, q8] + tables, "Q8_0"), [q8, "ngram/M-ngram-Q8_0.gguf"], "the table is not a weight of its own")
+        // From Splash 1.8.0 the BF16 table, which 1.7.8 chose Q8_0 over.
+        XCTAssertEqual(names([q4, q8] + tables, "Q4"), [q4, "ngram/M-ngram-BF16.gguf"])
+        XCTAssertEqual(names([q4, q8] + tables, "Q8_0"), [q8, "ngram/M-ngram-BF16.gguf"], "the table is not a weight of its own")
         XCTAssertEqual(names([q4, "ngram/M-ngram-BF16.gguf"], "Q4"), [q4, "ngram/M-ngram-BF16.gguf"], "the only table")
+        XCTAssertEqual(names([q4, "ngram/M-ngram-Q8_0.gguf"], "Q4"), [q4, "ngram/M-ngram-Q8_0.gguf"], "the only table")
+        XCTAssertEqual(
+            names([q4, "ngram/M-ngram-F16.gguf", "ngram/M-ngram-Q8_0.gguf"], "Q4"),
+            [q4, "ngram/M-ngram-Q8_0.gguf"],
+            "no BF16 table: the Q8_0 one"
+        )
+        XCTAssertEqual(
+            names([q4, "ngram/M-ngram-F16.gguf", "ngram/M-ngram-F32.gguf"], "Q4"), [q4],
+            "several tables and neither BF16 nor Q8_0: none"
+        )
         let whole = [q4, "M-Q4-00002-of-00002.gguf"]
         XCTAssertEqual(names(whole + tables, "Q4"), whole, "a whole split GGUF takes no table")
         XCTAssertEqual(names(["M-Q4.gguf"] + tables, "Q4"), ["M-Q4.gguf"])
 
-        // Only root split GGUFs take the shared table, matching Splash 1.7.8.
+        // :VARIANT-ngram-TYPE takes another table, whatever its case.
+        XCTAssertEqual(names([q4, q8] + tables, "Q4-ngram-Q8_0"), [q4, "ngram/M-ngram-Q8_0.gguf"])
+        XCTAssertEqual(names([q4, q8] + tables, "q8_0-NGRAM-bf16"), [q8, "ngram/M-ngram-BF16.gguf"])
+        XCTAssertEqual(names([q4, q8] + tables, "Q4-ngram-BF16"), [q4, "ngram/M-ngram-BF16.gguf"])
+        XCTAssertEqual(names([q4, q8] + tables, "Q4-ngram-F16"), [], "no such table: no such variant")
+        XCTAssertEqual(names([q4, q8] + tables, "-ngram-Q8_0"), [], "an ending needs a variant before it")
+
+        // Only root split GGUFs take the shared table, matching Splash 1.8.0.
         let nested = "Q4/M-Q4-00001-of-00002.gguf"
         XCTAssertEqual(names([nested] + tables, "Q4"), [nested], "subfolder split GGUFs take no shared table")
         XCTAssertTrue(HubModelFiles.isWhole([HubFile(name: q4, bytes: 1), HubFile(name: "ngram/M-ngram-Q8_0.gguf", bytes: 1)]))
@@ -944,6 +980,188 @@ final class ModelCacheTests: XCTestCase {
         XCTAssertEqual(report.outcome, .alreadyDownloaded)
     }
 
+    /// A model installed with the Q8_0 table of its repository, 1.7.8's choice,
+    /// is whole to Splash 1.8.0, which keeps the table an installation has
+    /// (`upstream._keeping_table`) where its own choice is BF16.
+    func testAnInstallationKeepsItsSharedTable() async throws {
+        let cache = try makeDirectory()
+        let snapshot = cache.appendingPathComponent("models--o--r/snapshots/abc")
+        try FileManager.default.createDirectory(at: snapshot.appendingPathComponent("ngram"), withIntermediateDirectories: true)
+        for name in ["M-Q4-00001-of-00002.gguf", "ngram/M-ngram-Q8_0.gguf"] {
+            FileManager.default.createFile(atPath: snapshot.appendingPathComponent(name).path, contents: Data())
+        }
+        let place = ModelCache.Location(path: cache.path, source: .llmenubar)
+        let listing = [
+            HubFile(name: "M-Q4-00001-of-00002.gguf", bytes: 1_000),
+            HubFile(name: "ngram/M-ngram-BF16.gguf", bytes: 4_000),
+            HubFile(name: "ngram/M-ngram-Q8_0.gguf", bytes: 2_000),
+        ]
+        func record(_ table: String, version: Int = 1) -> String {
+            splashRecordJSON(files: """
+            {"target/M-Q4-00001-of-00002.gguf": \(splashRecordEntry("\(snapshot.path)/M-Q4-00001-of-00002.gguf")),
+             "target/M-ngram-Q8_0.gguf": \(splashRecordEntry("\(snapshot.path)/\(table)"))}
+            """, version: version)
+        }
+        func installation(_ json: String) throws -> String {
+            let link = try makeDirectory()
+            try Data(json.utf8).write(to: link.appendingPathComponent("model.json"))
+            return link.path
+        }
+
+        let without = await ModelStorageReport.assess(model: "o/r:Q4", languageOnly: true, location: place, listing: listing)
+        XCTAssertEqual(without.outcome, .fits(bytes: 4_000), "no installation: Splash 1.8.0's own choice, BF16")
+
+        let kept = try installation(record("ngram/M-ngram-Q8_0.gguf"))
+        let installed = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: listing, installationLink: kept)
+        XCTAssertEqual(installed.outcome, .alreadyDownloaded, "the installation's table stays, and nothing is fetched")
+
+        // A record that names no table of this listing, or is not Splash's, keeps nothing.
+        let other = try installation(record("ngram/M-ngram-F16.gguf"))
+        let unlisted = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: listing, installationLink: other)
+        XCTAssertEqual(unlisted.outcome, .fits(bytes: 4_000))
+        let newer = try installation(record("ngram/M-ngram-Q8_0.gguf", version: 2))
+        let unreadable = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: listing, installationLink: newer)
+        XCTAssertEqual(unreadable.outcome, .fits(bytes: 4_000))
+        // Splash discards a record it would not have written, and chooses its own table.
+        let malformed = try installation(
+            record("ngram/M-ngram-Q8_0.gguf").replacingOccurrences(of: "\"family\": \"Qwen3.8-27B\", ", with: ""))
+        let discarded = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: listing, installationLink: malformed)
+        XCTAssertEqual(discarded.outcome, .fits(bytes: 4_000), "a record without its family is not Splash's")
+        let missing = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: listing,
+            installationLink: cache.appendingPathComponent("no-such-link").path)
+        XCTAssertEqual(missing.outcome, .fits(bytes: 4_000))
+    }
+
+    /// Splash 1.8.0 may update a weight file from an older commit's copy and fetch
+    /// only what changed, so the whole file is an upper bound on what it needs.
+    func testAnOlderCachedCopyMakesTheEstimateAnUpperBound() async throws {
+        let oldCommit = String(repeating: "a", count: 40), newCommit = String(repeating: "b", count: 40)
+        let lfs = String(repeating: "c", count: 64)
+        let cache = try makeDirectory()
+        func cached(_ repository: String, _ name: String) throws {
+            let snapshot = cache.appendingPathComponent("models--\(repository)/snapshots/\(oldCommit)")
+            try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: snapshot.appendingPathComponent(name).path, contents: Data())
+        }
+        try cached("o--r", "M-Q4.gguf")
+        try cached("o--d", "model.safetensors")
+        let place = ModelCache.Location(path: cache.path, source: .llmenubar)
+        let weights = [HubFile(name: "M-Q4.gguf", bytes: 1_000, hash: lfs)]
+        let updated = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: weights, resolvedCommit: newCommit)
+        XCTAssertTrue(updated.mayReuseCachedCopy)
+        let draft = await ModelStorageReport.assessDraft(
+            "o/d", location: place,
+            listing: [HubFile(name: "config.json", bytes: 1, hash: String(repeating: "d", count: 40)),
+                      HubFile(name: "model.safetensors", bytes: 1_000, hash: lfs)],
+            resolvedCommit: newCommit)
+        XCTAssertTrue(draft.mayReuseCachedCopy, "a draft's weights go through the same updater")
+        // Not updatable: no LFS digest, the same commit, a build before 1.8.0, no other copy.
+        let noDigest = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place,
+            listing: [HubFile(name: "M-Q4.gguf", bytes: 1_000)], resolvedCommit: newCommit)
+        XCTAssertFalse(noDigest.mayReuseCachedCopy)
+        let sameCommit = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: weights, resolvedCommit: oldCommit)
+        XCTAssertEqual(sameCommit.outcome, .alreadyDownloaded)
+        let older = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: weights,
+            resolvedCommit: newCommit, tableRule: .q8First)
+        XCTAssertFalse(older.mayReuseCachedCopy)
+        let fresh = try makeDirectory()
+        let none = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: .init(path: fresh.path, source: .llmenubar),
+            listing: weights, resolvedCommit: newCommit)
+        XCTAssertFalse(none.mayReuseCachedCopy)
+        XCTAssertFalse(ModelCache.mayUpdateFromAnotherCommit(
+            HubFile(name: "README.md", bytes: 1, hash: lfs), of: "o/r", in: cache.path, besides: newCommit),
+            "only weight files are updated in place")
+    }
+
+    /// `assembly.verify`: a well-formed record, and each linked file with its
+    /// recorded size and times.
+    func testAnAssemblyVerifiesAsSplashVerifiesIt() throws {
+        let directory = try makeDirectory()
+        let blob = directory.appendingPathComponent("blob")
+        try Data("weights".utf8).write(to: blob)
+        let assembly = directory.appendingPathComponent("assembly")
+        try FileManager.default.createDirectory(at: assembly.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: assembly.appendingPathComponent("target/M.gguf").path, withDestinationPath: blob.path)
+        var recorded = stat()
+        XCTAssertEqual(stat(blob.path, &recorded), 0)
+        func nanoseconds(_ time: timespec) -> Int64 { Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec) }
+        func entry(mtime: Int64) -> String {
+            "{\"path\": \"\(blob.path)\", \"bytes\": \(recorded.st_size), \"mtime_ns\": \(mtime), "
+                + "\"ctime_ns\": \(nanoseconds(recorded.st_ctimespec)), \"digest\": \"\(String(repeating: "b", count: 40))\"}"
+        }
+        func write(_ json: String) throws {
+            try Data(json.utf8).write(to: assembly.appendingPathComponent("model.json"))
+        }
+        let good = splashRecordJSON(files: "{\"target/M.gguf\": \(entry(mtime: nanoseconds(recorded.st_mtimespec)))}")
+        try write(good)
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path))
+        try write(good.replacingOccurrences(of: "\"family\": \"Qwen3.8-27B\", ", with: ""))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path), "Splash discards a record without its family")
+        try write(splashRecordJSON(files: "{\"target/M.gguf\": \(entry(mtime: nanoseconds(recorded.st_mtimespec) + 1))}"))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path), "the file's recorded time differs")
+    }
+
+    func testSplash178KeepsNoTableAndAsksForTheQ8OneWhereBothAreListed() async throws {
+        let cache = try makeDirectory()
+        let place = ModelCache.Location(path: cache.path, source: .llmenubar)
+        let listing = [
+            HubFile(name: "M-Q4-00001-of-00002.gguf", bytes: 1_000),
+            HubFile(name: "ngram/M-ngram-BF16.gguf", bytes: 4_000),
+            HubFile(name: "ngram/M-ngram-Q8_0.gguf", bytes: 2_000),
+        ]
+        let q8 = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: listing, tableRule: .q8First)
+        XCTAssertEqual(q8.outcome, .fits(bytes: 3_000), "the part and the Q8_0 table")
+        let bf16 = await ModelStorageReport.assess(
+            model: "o/r:Q4", languageOnly: true, location: place, listing: listing, tableRule: .bf16First)
+        XCTAssertEqual(bf16.outcome, .fits(bytes: 5_000), "the part and the BF16 table")
+    }
+
+    func testTheTableAnInstallationKeepsIsReadFromItsRecord() throws {
+        let link = try makeDirectory()
+        let tables = ["ngram/M-ngram-BF16.gguf", "ngram/M-ngram-Q8_0.gguf"]
+        func write(_ files: String) throws {
+            try Data(splashRecordJSON(files: files).utf8).write(to: link.appendingPathComponent("model.json"))
+        }
+        let cache = "/Users/x/.cache/huggingface/hub/models--o--r/snapshots/abc"
+        try write("""
+        {"target/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/ngram/M-ngram-BF16.gguf"))}
+        """)
+        XCTAssertEqual(SplashInstallation.keptTable(at: link.path, among: tables), "ngram/M-ngram-BF16.gguf")
+        // A file of the draft is not the target's table, and a path outside a snapshot has none.
+        try write("""
+        {"draft/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/ngram/M-ngram-BF16.gguf"))}
+        """)
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
+        try write("""
+        {"target/M-ngram-BF16.gguf": \(splashRecordEntry("/models/ngram/M-ngram-BF16.gguf"))}
+        """)
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
+        // A file straight in the snapshot is no table of the ngram folder.
+        try write("""
+        {"target/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/M-ngram-BF16.gguf"))}
+        """)
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: []))
+        // A record Splash would discard keeps nothing: here its version is a boolean.
+        try Data(splashRecordJSON(files: """
+        {"target/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/ngram/M-ngram-BF16.gguf"))}
+        """).replacingOccurrences(of: "\"version\": 1", with: "\"version\": true").utf8)
+            .write(to: link.appendingPathComponent("model.json"))
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
+    }
+
     func testOutcomeLeavesSlackAndTreatsAnUnmountedVolumeAsNoVerdict() {
         XCTAssertEqual(ModelStorageReport.outcome(neededBytes: 100, freeBytes: 100), .wontFit(bytes: 100))
         XCTAssertEqual(
@@ -1089,4 +1307,21 @@ final class ModelCacheSettingTests: XCTestCase {
         let after = try plainlyAvailable()
         XCTAssertLessThanOrEqual(free, max(before, after))
     }
+}
+
+/// A `model.json` of the shape Splash 1.8.0 builds (`assembly._well_formed`):
+/// `files` is the JSON of its entries, `extra` more top-level keys.
+func splashRecordJSON(files: String, version: Int = 1, extra: String = "") -> String {
+    let digest = String(repeating: "a", count: 64)
+    return """
+    {"version": \(version), "model": "o/r:Q4", "family": "Qwen3.8-27B", "target_format": "gguf",
+     "vision_format": "none", "metadata": "\(digest)"\(extra),
+     "sources": {"target": {"repo": "o/r", "revision": null}, "draft": {"repo": "o/d", "revision": null}},
+     "files": \(files)}
+    """
+}
+
+/// One entry of a record's `files`.
+func splashRecordEntry(_ path: String) -> String {
+    "{\"path\": \"\(path)\", \"bytes\": 1, \"mtime_ns\": 1, \"ctime_ns\": 1, \"digest\": \"\(String(repeating: "b", count: 40))\"}"
 }

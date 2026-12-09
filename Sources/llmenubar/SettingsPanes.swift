@@ -495,6 +495,17 @@ extension ServerConfiguration.KVFormat {
         case .standard: return "Engine default (8-bit)"
         case .int8: return "8-bit (INT8)"
         case .bf16: return "16-bit (BF16)"
+        case .nvfp4: return "4-bit (NVFP4)"
+        }
+    }
+}
+
+extension ServerConfiguration.PLEFileCache {
+    var title: String {
+        switch self {
+        case .standard: return "Engine default (off)"
+        case .on: return "On"
+        case .off: return "Off"
         }
     }
 }

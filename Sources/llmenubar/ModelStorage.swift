@@ -17,6 +17,21 @@ struct HubFile: Equatable, Sendable {
 /// Which of a repository's files Splash fetches for a model, so the space it
 /// needs can be told before the download starts. This follows Splash's own
 /// choice closely, not exactly: Splash prints the real size when it starts.
+/// How a split GGUF without its last part chooses among the shared n-gram
+/// tables of its repository, which depends on the Splash release.
+enum SharedTableRule: Equatable, Sendable {
+    /// Splash 1.7.8: the Q8_0 table, else the only one.
+    case q8First
+    /// Splash 1.8.0 and later: the only table, else the BF16 one, else the
+    /// Q8_0 one. `:VARIANT-ngram-TYPE` names another, and an installation
+    /// keeps the table it has.
+    case bf16First
+
+    /// Whether the engine updates a weight file from an older commit's cached
+    /// copy (`install/delta.py`), which Splash 1.8.0 added.
+    var updatesCachedCopies: Bool { self == .bf16First }
+}
+
 enum HubModelFiles {
     /// `owner/repo` and the variant after a colon, or nil for text that is
     /// not a model ID yet.
@@ -31,7 +46,7 @@ enum HubModelFiles {
     private static let ignored: Set<String> = ["md", "gitattributes", "png", "jpg", "jpeg", "gif", "svg", "txt"]
 
     /// The folder of the n-gram table a repository stores once for all of its
-    /// root split GGUFs, as the last part of each (Splash 1.7.8).
+    /// root split GGUFs, as the last part of each (Splash 1.7.8 and later).
     private static let sharedTables = "ngram/"
 
     private static func isGGUF(_ file: HubFile) -> Bool {
@@ -64,15 +79,74 @@ enum HubModelFiles {
             || stem.hasSuffix(".imatrix") || stem.hasSuffix("-imatrix")
     }
 
-    /// The table Splash takes: the Q8_0 one, else the only one.
-    private static func sharedTable(in files: [HubFile]) -> HubFile? {
-        let tables = files.filter { file in
+    /// The types of shared table Splash 1.8.0 takes where the folder holds
+    /// several, in order (`upstream.TABLE_TYPES`). Splash 1.7.8 took Q8_0
+    /// first.
+    private static let tableTypes = ["BF16", "Q8_0"]
+
+    /// The names of the shared tables' GGUFs, in name order.
+    static func sharedTableNames(in files: [HubFile]) -> [String] {
+        sharedTableFiles(in: files).map(\.name)
+    }
+
+    /// `files` without the shared tables but `table` (`upstream.with_table`).
+    static func keeping(table: String, in files: [HubFile]) -> [HubFile] {
+        let others = Set(sharedTableNames(in: files)).subtracting([table])
+        return files.filter { !others.contains($0.name) }
+    }
+
+    /// The GGUFs of the shared tables' folder, in name order.
+    private static func sharedTableFiles(in files: [HubFile]) -> [HubFile] {
+        files.filter { file in
             file.name.hasPrefix(sharedTables) && file.name.hasSuffix(".gguf")
                 && !file.name.dropFirst(sharedTables.count).contains("/")
         }
-        let q8 = tables.filter { $0.name.lowercased().hasSuffix("-q8_0.gguf") }
-        if q8.count == 1 { return q8[0] }
-        return tables.count == 1 ? tables[0] : nil
+        .sorted { $0.name < $1.name }
+    }
+
+    /// A shared table's type, the last word of its name: `Q8_0` of
+    /// `ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf`.
+    private static func tableType(_ table: HubFile) -> String {
+        let stem = ((table.name as NSString).lastPathComponent as NSString).deletingPathExtension
+        return stem.split(separator: "-", omittingEmptySubsequences: false).last.map(String.init) ?? stem
+    }
+
+    /// The table Splash takes, by `rule`.
+    private static func sharedTable(in files: [HubFile], rule: SharedTableRule) -> HubFile? {
+        let tables = sharedTableFiles(in: files)
+        switch rule {
+        case .q8First:
+            let q8 = tables.filter { $0.name.lowercased().hasSuffix("-q8_0.gguf") }
+            if q8.count == 1 { return q8[0] }
+            return tables.count == 1 ? tables[0] : nil
+        case .bf16First:
+            if tables.count == 1 { return tables[0] }
+            for kind in tableTypes {
+                let typed = tables.filter { tableType($0).uppercased() == kind }
+                if typed.count == 1 { return typed[0] }
+            }
+            return nil
+        }
+    }
+
+    /// The files `:VARIANT` selects among, and the variant it names among
+    /// them (`upstream.table_choice`): where it ends in a shared table's
+    /// ending, `-ngram-TYPE`, after a variant of its own, the files without
+    /// the other shared tables, so that a split GGUF takes that one, and the
+    /// variant without the ending; else both as they are.
+    private static func tableChoice(
+        _ files: [HubFile], _ variant: String?, rule: SharedTableRule
+    ) -> (files: [HubFile], variant: String?) {
+        // Splash 1.7.8 has no such ending.
+        guard rule == .bf16First, let variant else { return (files, variant) }
+        let tables = sharedTableFiles(in: files)
+        for table in tables {
+            let ending = "-\(sharedTables.dropLast())-\(tableType(table))".lowercased()
+            if variant.count > ending.count, variant.lowercased().hasSuffix(ending) {
+                return (keeping(table: table.name, in: files), String(variant.dropLast(ending.count)))
+            }
+        }
+        return (files, variant)
     }
 
     /// Whether any root split GGUF in `files` holds parts 1 to N - 1 of N parts
@@ -136,7 +210,7 @@ enum HubModelFiles {
         let files: [HubFile]
     }
 
-    private static func rootTargets(in files: [HubFile]) -> [GGUFTarget] {
+    private static func rootTargets(in files: [HubFile], rule: SharedTableRule) -> [GGUFTarget] {
         var grouped: [GGUFTargetKey: [HubFile]] = [:]
         for file in files where !file.name.contains("/") && isGGUF(file) && !isProjector(file) && !isCompanion(file) {
             if let suffix = file.name.range(of: #"-\d{5}-of-\d{5}\.gguf$"#, options: .regularExpression) {
@@ -147,7 +221,7 @@ enum HubModelFiles {
                 grouped[GGUFTargetKey(name: model, isSplit: false), default: []].append(file)
             }
         }
-        let table = sharedTable(in: files)
+        let table = sharedTable(in: files, rule: rule)
         return grouped.map { key, groupFiles in
             var sorted = groupFiles.sorted { $0.name < $1.name }
             if key.isSplit, let table, lacksLastPart(sorted) {
@@ -179,7 +253,10 @@ enum HubModelFiles {
             }
     }
 
-    /// Selects the target GGUF files matching Splash 1.7.8 `upstream.select_gguf`:
+    /// Selects the target GGUF files matching Splash 1.8.0 `upstream.select_gguf`
+    /// (1.7.8's but for the shared tables):
+    /// - `VARIANT-ngram-TYPE` takes `VARIANT`'s files with the shared table of
+    ///   `TYPE` (`tableChoice`).
     /// - Without `:VARIANT`: the root targets' single model name (preferring a
     ///   whole file over split parts of the same name).
     /// - With `:VARIANT`:
@@ -188,8 +265,11 @@ enum HubModelFiles {
     ///      `Q4_K_M`, not `X-UD-Q4_K_M`).
     ///   2. A folder named `variant` (case-insensitive).
     ///   3. The single root target ending in `-variant`, else `.variant`.
-    static func selectGGUF(in files: [HubFile], variant: String?) -> [HubFile] {
-        let targets = rootTargets(in: files)
+    static func selectGGUF(
+        in files: [HubFile], variant: String?, tableRule: SharedTableRule = .bf16First
+    ) -> [HubFile] {
+        let (files, variant) = tableChoice(files, variant, rule: tableRule)
+        let targets = rootTargets(in: files, rule: tableRule)
         let names = Set(targets.map(\.name)).sorted()
 
         func namedTarget(_ selected: [String]) -> [HubFile]? {
@@ -234,8 +314,8 @@ enum HubModelFiles {
 
     /// The single root GGUF target Splash selects when a repository has no
     /// safetensors checkpoint and no `:VARIANT` was named.
-    static func singleRootGGUF(in files: [HubFile]) -> [HubFile] {
-        selectGGUF(in: files, variant: nil)
+    static func singleRootGGUF(in files: [HubFile], tableRule: SharedTableRule = .bf16First) -> [HubFile] {
+        selectGGUF(in: files, variant: nil, tableRule: tableRule)
     }
 
     /// The files a start fetches. A GGUF variant is the GGUF file or the shards
@@ -243,14 +323,16 @@ enum HubModelFiles {
     /// the model is served as text only; a repository with no variant is its
     /// safetensors weights and configuration, or its single root GGUF target
     /// when it holds no safetensors checkpoint.
-    static func needed(from files: [HubFile], variant: String?, languageOnly: Bool) -> [HubFile] {
+    static func needed(
+        from files: [HubFile], variant: String?, languageOnly: Bool, tableRule: SharedTableRule = .bf16First
+    ) -> [HubFile] {
         if variant == nil, files.contains(where: { $0.name.lowercased().hasSuffix(".safetensors") }) {
             return files.filter { file in
                 let ext = (file.name as NSString).pathExtension.lowercased()
                 return !isGGUF(file) && !ignored.contains(ext) && !file.name.hasPrefix(".")
             }
         }
-        let weights = selectGGUF(in: files, variant: variant)
+        let weights = selectGGUF(in: files, variant: variant, tableRule: tableRule)
         guard !weights.isEmpty else { return [] }
         guard !languageOnly else { return weights }
         let projector = files
@@ -383,6 +465,11 @@ struct ModelStorageReport: Equatable, Sendable {
     /// Free bytes on the cache's volume; nil when the volume is not mounted.
     let freeBytes: Int64?
     let outcome: Outcome
+    /// Whether a weight file still to fetch has an older copy in the cache that
+    /// Splash 1.8.0 may update in place, fetching only what changed: what it
+    /// fetches, and on APFS what it needs room for, can then be much less than
+    /// `outcome` counts, the whole file.
+    var mayReuseCachedCopy = false
 
     /// Room left over for what else a download writes: a draft, the
     /// installation's own files and the volume's working space.
@@ -415,7 +502,9 @@ struct ModelStorageReport: Equatable, Sendable {
         listing: [HubFile]? = nil,
         revision: String = "",
         resolvedCommit: String? = nil,
-        token: String = ""
+        token: String = "",
+        installationLink: String? = nil,
+        tableRule: SharedTableRule = .bf16First
     ) async -> ModelStorageReport {
         let free = ModelCache.freeBytes(at: location.path)
         guard let parsed = HubModelFiles.parse(model) else {
@@ -431,7 +520,15 @@ struct ModelStorageReport: Equatable, Sendable {
         } else {
             return ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
         }
-        let needed = HubModelFiles.needed(from: files, variant: parsed.variant, languageOnly: languageOnly)
+        // An installation keeps the shared table it has, whatever Splash would
+        // choose now: nothing else is fetched for it.
+        var selectable = files
+        if tableRule == .bf16First, let installationLink,
+           let kept = SplashInstallation.keptTable(at: installationLink, among: HubModelFiles.sharedTableNames(in: files)) {
+            selectable = HubModelFiles.keeping(table: kept, in: files)
+        }
+        let needed = HubModelFiles.needed(
+            from: selectable, variant: parsed.variant, languageOnly: languageOnly, tableRule: tableRule)
         guard !needed.isEmpty else {
             return ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
         }
@@ -443,11 +540,16 @@ struct ModelStorageReport: Equatable, Sendable {
             if rootProjectors.contains(file.name), hasProjector { return false }
             return !ModelCache.holds(file, of: parsed.repository, in: location.path, commit: commit)
         }
-        return report(missing: missing, location: location, freeBytes: free)
+        return report(missing: missing, location: location, freeBytes: free,
+                      mayReuseCachedCopy: tableRule.updatesCachedCopies && missing.contains {
+                          ModelCache.mayUpdateFromAnotherCommit($0, of: parsed.repository, in: location.path, besides: commit)
+                      })
     }
 
     /// What is left to fetch of `missing`, which is none when it is empty.
-    private static func report(missing: [HubFile], location: ModelCache.Location, freeBytes free: Int64?) -> ModelStorageReport {
+    private static func report(
+        missing: [HubFile], location: ModelCache.Location, freeBytes free: Int64?, mayReuseCachedCopy: Bool = false
+    ) -> ModelStorageReport {
         if missing.isEmpty {
             return ModelStorageReport(location: location, freeBytes: free, outcome: .alreadyDownloaded)
         }
@@ -458,7 +560,8 @@ struct ModelStorageReport: Equatable, Sendable {
             return ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
         }
         let bytes = clampedSum(sizes)
-        return ModelStorageReport(location: location, freeBytes: free, outcome: outcome(neededBytes: bytes, freeBytes: free))
+        return ModelStorageReport(location: location, freeBytes: free, outcome: outcome(neededBytes: bytes, freeBytes: free),
+                                  mayReuseCachedCopy: mayReuseCachedCopy)
     }
 
     static let draftConfigFile = "config.json"
@@ -500,7 +603,8 @@ struct ModelStorageReport: Equatable, Sendable {
         listing: [HubFile]? = nil,
         revision: String = "",
         resolvedCommit: String? = nil,
-        token: String = ""
+        token: String = "",
+        tableRule: SharedTableRule = .bf16First
     ) async -> ModelStorageReport {
         let free = ModelCache.freeBytes(at: location.path)
         let unknown = ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
@@ -520,7 +624,10 @@ struct ModelStorageReport: Equatable, Sendable {
         let missing = needed.filter {
             !ModelCache.holds($0, of: trimmed, in: location.path, commit: commit)
         }
-        return report(missing: missing, location: location, freeBytes: free)
+        return report(missing: missing, location: location, freeBytes: free,
+                      mayReuseCachedCopy: tableRule.updatesCachedCopies && missing.contains {
+                          ModelCache.mayUpdateFromAnotherCommit($0, of: trimmed, in: location.path, besides: commit)
+                      })
     }
 
     /// Work out what a loop adapter named `OWNER/REPO:FOLDER` needs beyond the
@@ -571,6 +678,8 @@ struct ModelStorageCheck: Hashable {
     var offlineChecksMatch = false
     /// The Splash installation selection checked beside the Hub cache when offline.
     var installedSelection: SplashInstallation.Selection? = nil
+    /// How the selected engine chooses a shared n-gram table.
+    var tableRule: SharedTableRule = .bf16First
 }
 
 struct ModelStorageResult {

@@ -315,35 +315,127 @@ enum SplashInstallation {
         return commits
     }
 
-    /// Whether `link` resolves to a Splash assembly whose `model.json` is
-    /// well-formed and every linked file still exists with its recorded size.
+    /// The shared n-gram table, one of `tables` (names in the repository), that
+    /// the installation at `installationLink` links as its target's last part.
+    /// Splash 1.8.0 keeps it for the installation's next start whatever its own
+    /// choice is (`install/upstream.py:_keeping_table`), read from the record
+    /// whether or not the assembly still verifies. A record Splash would
+    /// discard (`isWellFormedRecord`) keeps nothing.
+    static func keptTable(at installationLink: String, among tables: [String]) -> String? {
+        let manifestPath = (installationLink as NSString).appendingPathComponent("model.json")
+        guard !tables.isEmpty,
+              let data = FileManager.default.contents(atPath: manifestPath),
+              let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              isWellFormedRecord(record),
+              let files = record["files"] as? [String: Any]
+        else { return nil }
+        for name in files.keys.sorted() where name.hasPrefix("target/") {
+            guard let entry = files[name] as? [String: Any], let path = entry["path"] as? String,
+                  let table = pathInSnapshot(path), tables.contains(table)
+            else { continue }
+            return table
+        }
+        return nil
+    }
+
+    /// Whether `record`, a parsed `model.json`, is of the shape Splash builds
+    /// (`install/assembly.py:_well_formed`); Splash discards any other.
+    static func isWellFormedRecord(_ record: [String: Any]) -> Bool {
+        func isInt(_ value: Any?) -> Bool {
+            guard let number = value as? NSNumber else { return false }
+            return CFGetTypeID(number) != CFBooleanGetTypeID() && CFNumberIsFloatType(number) == false
+        }
+        func isBool(_ value: Any?) -> Bool {
+            guard let number = value as? NSNumber else { return false }
+            return CFGetTypeID(number) == CFBooleanGetTypeID()
+        }
+        func isHex(_ value: Any?, _ lengths: Set<Int>) -> Bool {
+            guard let text = value as? String, lengths.contains(text.count) else { return false }
+            return text.allSatisfy { $0.isASCII && $0.isHexDigit }
+        }
+        func isSafePath(_ name: String) -> Bool {
+            let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+            return !name.isEmpty && !name.hasPrefix("/") && !name.hasSuffix("/")
+                && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+                && !name.contains(where: { "\\*?[]".contains($0) })
+                && name.unicodeScalars.allSatisfy { $0.value >= 32 }
+        }
+        let optional: Set<String> = ["vision_unavailable", "quantizable_weights", "reasoning"]
+        let required: Set<String> = ["version", "model", "family", "target_format", "vision_format", "sources", "files"]
+        let isGGUF = (record["target_format"] as? String) == "gguf"
+        guard Set(record.keys).subtracting(optional) == required.union(isGGUF ? ["metadata"] : []),
+              record["vision_unavailable"] == nil || record["vision_unavailable"] is String,
+              record["quantizable_weights"] == nil || record["quantizable_weights"] is NSNull
+                  || isBool(record["quantizable_weights"]),
+              record["reasoning"] == nil || record["reasoning"] is NSNull || record["reasoning"] is [String: Any],
+              record["vision_unavailable"] == nil || (record["vision_format"] as? String) == "none",
+              isInt(record["version"]), (record["version"] as? Int) == 1,
+              record["model"] is String, record["family"] is String,
+              let targetFormat = record["target_format"] as? String, ["mlx-affine", "gguf"].contains(targetFormat),
+              let visionFormat = record["vision_format"] as? String, ["none", "safetensors", "gguf"].contains(visionFormat),
+              !isGGUF || isHex(record["metadata"], [64]),
+              let sources = record["sources"] as? [String: Any], Set(sources.keys) == ["target", "draft"],
+              let files = record["files"] as? [String: Any]
+        else { return false }
+        for source in sources.values {
+            guard let source = source as? [String: Any], Set(source.keys) == ["repo", "revision"],
+                  source["repo"] is String,
+                  source["revision"] is NSNull || isHex(source["revision"], [40])
+            else { return false }
+        }
+        for (name, entry) in files {
+            guard isSafePath(name), let entry = entry as? [String: Any],
+                  Set(entry.keys) == ["path", "bytes", "mtime_ns", "ctime_ns", "digest"],
+                  entry["path"] is String,
+                  isInt(entry["bytes"]), isInt(entry["mtime_ns"]), isInt(entry["ctime_ns"]),
+                  isHex(entry["digest"], [40, 64])
+            else { return false }
+        }
+        return true
+    }
+
+    /// `path` below the Hub snapshot folder it lies in, `ngram/X.gguf` for
+    /// `.../snapshots/<commit>/ngram/X.gguf` (`install/hub.py:snapshot_of`); nil
+    /// for a path outside any snapshot.
+    static func pathInSnapshot(_ path: String) -> String? {
+        let parts = (path as NSString).pathComponents
+        var index = parts.count - 2
+        while index >= 1 {
+            if parts[index - 1] == "snapshots" {
+                return parts[(index + 1)...].joined(separator: "/")
+            }
+            index -= 1
+        }
+        return nil
+    }
+
+    /// Whether `link` resolves to a Splash assembly that verifies
+    /// (`install/assembly.py:verify`): its `model.json` is well-formed, and each
+    /// assembly path still links the file it records, with the recorded size and
+    /// times. The content digest is not recomputed.
     static func hasVerifiedAssembly(at link: String) -> Bool {
         let manifestPath = (link as NSString).appendingPathComponent("model.json")
         guard let data = FileManager.default.contents(atPath: manifestPath),
               let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              (record["version"] as? Int) == 1,
-              let sources = record["sources"] as? [String: Any],
-              sources["target"] is [String: Any],
-              sources["draft"] is [String: Any],
+              isWellFormedRecord(record),
               let files = record["files"] as? [String: [String: Any]],
               !files.isEmpty
         else { return false }
 
+        func nanoseconds(_ time: timespec) -> Int64 {
+            Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec)
+        }
         for (name, entry) in files {
-            guard !name.isEmpty, !name.hasPrefix("/"),
-                  !name.split(separator: "/").contains(".."),
-                  let targetPath = entry["path"] as? String, !targetPath.isEmpty
-            else { return false }
             let linkPath = (link as NSString).appendingPathComponent(name)
             guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: linkPath),
-                  destination == targetPath
+                  destination == (entry["path"] as? String)
             else { return false }
             var fileStat = stat()
-            guard stat(linkPath, &fileStat) == 0 else { return false }
-            if let recordedBytes = (entry["bytes"] as? NSNumber)?.int64Value,
-               Int64(fileStat.st_size) != recordedBytes {
-                return false
-            }
+            guard stat(linkPath, &fileStat) == 0,
+                  Int64(fileStat.st_size) == (entry["bytes"] as? NSNumber)?.int64Value,
+                  nanoseconds(fileStat.st_mtimespec) == (entry["mtime_ns"] as? NSNumber)?.int64Value,
+                  nanoseconds(fileStat.st_ctimespec) == (entry["ctime_ns"] as? NSNumber)?.int64Value
+            else { return false }
         }
         return true
     }

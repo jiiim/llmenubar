@@ -302,6 +302,7 @@ final class SplashCommandTests: XCTestCase {
         config.maxMemory = "28G"
         config.maxContext = "100K"
         config.pleMemory = "2G"
+        config.pleFileCache = .on
         config.expertMemory = "off"
         config.sparseKVMemory = "1200M"
         config.weights = .auto
@@ -343,7 +344,7 @@ final class SplashCommandTests: XCTestCase {
                 "--allowed-origin", "https://a.example", "--allowed-origin", "*",
                 "--no-webui",
                 "--max-memory", "28G", "--max-context", "100K",
-                "--ple-memory", "2G", "--expert-memory", "off", "--sparse-kv-memory", "1200M",
+                "--ple-memory", "2G", "--ple-file-cache", "on", "--expert-memory", "off", "--sparse-kv-memory", "1200M",
                 "--weights", "auto", "--kv-format", "bf16", "--state-format", "bf16", "--cached-states", "exact",
                 "--idle-release", "30m", "--disable-ane", "--activations", "bf16",
                 "--max-cache-disk", "16G", "--max-cache-disk-writes", "200G",

@@ -104,12 +104,14 @@ struct ModelStorageOutcomeLine: View {
                 .font(.footnote)
                 .foregroundStyle(.green)
         case .fits(let bytes):
-            Text("Needs about \(Self.size(bytes)) more, and fits.\(subject == .model ? " A draft model is not counted." : "")")
+            Text("Needs \(report.mayReuseCachedCopy ? "up to " : "about ")\(Self.size(bytes)) more, and fits.\(subject == .model ? " A draft model is not counted." : "")")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         case .wontFit(let bytes):
             Label(
-                "Needs about \(Self.size(bytes)) more, and only \(Self.size(report.freeBytes ?? 0)) is free in the download location. Choose another location\(subject == .model ? " or a smaller model" : "").",
+                report.mayReuseCachedCopy
+                    ? "Needs up to \(Self.size(bytes)) more, and only \(Self.size(report.freeBytes ?? 0)) is free in the download location. Splash may update an older copy in the cache and need less space."
+                    : "Needs about \(Self.size(bytes)) more, and only \(Self.size(report.freeBytes ?? 0)) is free in the download location. Choose another location\(subject == .model ? " or a smaller model" : "").",
                 systemImage: "exclamationmark.triangle.fill"
             )
             .font(.footnote)
@@ -141,7 +143,8 @@ extension ModelStorageReport {
         location: ModelCache.Location,
         revision: String,
         offlineChecksMatch: Bool,
-        installedSelection: SplashInstallation.Selection?
+        installedSelection: SplashInstallation.Selection?,
+        tableRule: SharedTableRule = .bf16First
     ) -> ModelStorageReport {
         guard offlineChecksMatch else {
             return ModelStorageReport(location: location, freeBytes: nil, outcome: .unknown)
@@ -168,6 +171,7 @@ extension ModelStorageReport {
                     revision: revision,
                     languageOnly: languageOnly,
                     installationLink: installationLink,
+                    tableRule: tableRule,
                     in: location.path
                 )
         }
@@ -190,6 +194,8 @@ struct ModelDownloadStatusView: View {
     var offline = false
     var offlineChecksMatch = false
     var installedSelection: SplashInstallation.Selection? = nil
+    /// How the selected engine chooses a shared n-gram table.
+    var tableRule: SharedTableRule = .bf16First
 
     @State private var result: ModelStorageResult?
 
@@ -200,7 +206,11 @@ struct ModelDownloadStatusView: View {
             location: ModelCache.effectiveLocation(setting: setting, environmentText: environmentText),
             revision: revision, authenticated: !token.isEmpty, offline: offline,
             offlineChecksMatch: checkOffline,
-            installedSelection: checkOffline ? installedSelection : nil
+            // Offline, the installation counts as the download; online, a
+            // model's installation says which shared table it keeps.
+            installedSelection: offline ? (checkOffline ? installedSelection : nil)
+                : (subject == .model ? installedSelection : nil),
+            tableRule: tableRule
         )
     }
 
@@ -235,6 +245,7 @@ struct ModelDownloadStatusView: View {
                 let languageOnly = languageOnly
                 let offlineChecksMatch = check.offlineChecksMatch
                 let installedSelection = check.installedSelection
+                let tableRule = check.tableRule
                 let location = check.location
                 report = await Task.detached(priority: .utility) {
                     ModelStorageReport.assessOffline(
@@ -244,7 +255,8 @@ struct ModelDownloadStatusView: View {
                         location: location,
                         revision: revision,
                         offlineChecksMatch: offlineChecksMatch,
-                        installedSelection: installedSelection
+                        installedSelection: installedSelection,
+                        tableRule: tableRule
                     )
                 }.value
             } else {
@@ -253,11 +265,16 @@ struct ModelDownloadStatusView: View {
                     report = await ModelStorageReport.assessLoopAdapter(model, location: check.location, token: token)
                 case .draft:
                     report = await ModelStorageReport.assessDraft(
-                        model, location: check.location, revision: revision, token: token)
+                        model, location: check.location, revision: revision, token: token,
+                        tableRule: check.tableRule)
                 case .model:
+                    let selection = check.installedSelection
+                    // Resolving the link reads the disk.
+                    let link = await Task.detached(priority: .utility) { selection?.linkPath() }.value
                     report = await ModelStorageReport.assess(
                         model: model, languageOnly: languageOnly, location: check.location,
-                        revision: revision, token: token
+                        revision: revision, token: token, installationLink: link,
+                        tableRule: check.tableRule
                     )
                 }
             }
