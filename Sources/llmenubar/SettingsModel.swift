@@ -50,7 +50,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
         switch field {
         case .splashPath, .allowIdleSleep, .environment:
             return .general
-        case .huggingFaceModel, .modelPath, .visionProjectorPath, .draftModel, .loopAdapterPath, .revision, .draftRevision,
+        case .huggingFaceModel, .modelPath, .visionProjectorPath, .draftModel, .loopAdapterPath, .loraPath, .revision, .draftRevision,
              .languageOnly, .offline, .modelCacheDirectory, .huggingFaceToken, .chatTemplatePath:
             return .model
         case .host, .port, .allowedHosts, .allowedOrigins, .chatPageEnabled:
@@ -63,7 +63,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
         case .apiKey, .localModelName, .servedModelNames, .announceServedName:
             return .api
         case .reasoningEffort, .thinkingTokenBudget, .thinkingEndText, .strictThinking,
-             .maxRequestSize, .maxImagePixels, .requestTimeout, .shutdownTimeout, .queueSize, .maxConcurrentRequests, .decodeShare,
+             .maxRequestSize, .maxImagePixels, .requestTimeout, .shutdownTimeout, .queueSize, .maxConcurrentRequests, .decodeShare, .gpuShare,
              .samplingTemperature, .samplingTopP, .samplingTopK, .samplingMinP,
              .samplingPresencePenalty, .samplingFrequencyPenalty, .samplingRepetitionPenalty, .verifyRows:
             return .requests
@@ -84,6 +84,7 @@ struct SettingsDerivedInputs: Equatable, Hashable {
     let languageOnly: Bool
     let draftModel: String
     let loopAdapterPath: String
+    let loraPath: String
     let chatTemplatePath: String
     let offline: Bool
     /// The model and revisions, which only a setting to work offline looks for in the cache.
@@ -102,6 +103,7 @@ struct SettingsDerivedInputs: Equatable, Hashable {
         languageOnly = config.languageOnly
         draftModel = config.draftModel
         loopAdapterPath = config.loopAdapterPath
+        loraPath = config.loraPath
         chatTemplatePath = config.chatTemplatePath
         offline = config.offline
         offlineModel = config.offline && config.modelSource == .huggingFace ? config.huggingFaceModel : ""
@@ -121,13 +123,14 @@ enum SettingsPathField: Hashable {
     case visionProjector
     case draft
     case loopAdapter
+    case lora
     case chatTemplate
     case cacheDirectory
     case logDirectory
 
     var choosesDirectory: Bool {
         switch self {
-        case .draft, .loopAdapter, .cacheDirectory, .logDirectory: return true
+        case .draft, .loopAdapter, .lora, .cacheDirectory, .logDirectory: return true
         case .splash, .model, .visionProjector, .chatTemplate: return false
         }
     }
@@ -172,7 +175,7 @@ enum SettingsPathField: Hashable {
         case .model: return .model
         case .visionProjector: return .visionProjector
         case .draft: return .draft
-        case .loopAdapter, .chatTemplate, .cacheDirectory, .logDirectory: return nil
+        case .loopAdapter, .lora, .chatTemplate, .cacheDirectory, .logDirectory: return nil
         }
     }
 }

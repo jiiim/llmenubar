@@ -144,6 +144,7 @@ extension ModelStorageReport {
         revision: String,
         offlineChecksMatch: Bool,
         installedSelection: SplashInstallation.Selection?,
+        installedBases: [SplashInstallation.Base] = [],
         tableRule: SharedTableRule = .bf16First
     ) -> ModelStorageReport {
         guard offlineChecksMatch else {
@@ -151,7 +152,9 @@ extension ModelStorageReport {
         }
         let free = ModelCache.freeBytes(at: location.path)
         let installationLink = installedSelection?.linkPath()
+        // A model served as installed for a local draft or a LoRA adapter.
         let installed = installationLink.map(SplashInstallation.hasVerifiedAssembly(at:)) == true
+            || installedBases.contains { $0.hasVerifiedAssembly() }
         let present: Bool
         switch subject {
         case .loopAdapter:
@@ -194,6 +197,8 @@ struct ModelDownloadStatusView: View {
     var offline = false
     var offlineChecksMatch = false
     var installedSelection: SplashInstallation.Selection? = nil
+    /// The installed models a start with a local draft or a LoRA adapter is served from.
+    var installedBases: [SplashInstallation.Base] = []
     /// How the selected engine chooses a shared n-gram table.
     var tableRule: SharedTableRule = .bf16First
 
@@ -210,6 +215,7 @@ struct ModelDownloadStatusView: View {
             // model's installation says which shared table it keeps.
             installedSelection: offline ? (checkOffline ? installedSelection : nil)
                 : (subject == .model ? installedSelection : nil),
+            installedBases: offline && checkOffline && subject == .model ? installedBases : [],
             tableRule: tableRule
         )
     }
@@ -245,6 +251,7 @@ struct ModelDownloadStatusView: View {
                 let languageOnly = languageOnly
                 let offlineChecksMatch = check.offlineChecksMatch
                 let installedSelection = check.installedSelection
+                let installedBases = check.installedBases
                 let tableRule = check.tableRule
                 let location = check.location
                 report = await Task.detached(priority: .utility) {
@@ -256,6 +263,7 @@ struct ModelDownloadStatusView: View {
                         revision: revision,
                         offlineChecksMatch: offlineChecksMatch,
                         installedSelection: installedSelection,
+                        installedBases: installedBases,
                         tableRule: tableRule
                     )
                 }.value

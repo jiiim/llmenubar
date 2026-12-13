@@ -263,8 +263,9 @@ enum ModelFamily {
     }
 }
 
-/// The files each family was last applied with: its vision projector and its
-/// draft, as paths or, for a Hugging Face model, a repository. Switching to a
+/// The files each family was last applied with: its vision projector, its
+/// draft, its loop adapter and its LoRA adapter, as paths or, for a Hugging
+/// Face model, a repository. Switching to a
 /// family puts these back, so a projector never outlives the model it was
 /// made for.
 struct ModelFamilyMemory: Codable, Equatable {
@@ -273,12 +274,17 @@ struct ModelFamilyMemory: Codable, Equatable {
         var draft = ""
         var draftRevision = ""
         var loopAdapter = ""
+        var lora = ""
 
-        init(visionProjector: String = "", draft: String = "", draftRevision: String = "", loopAdapter: String = "") {
+        init(
+            visionProjector: String = "", draft: String = "", draftRevision: String = "",
+            loopAdapter: String = "", lora: String = ""
+        ) {
             self.visionProjector = visionProjector
             self.draft = draft
             self.draftRevision = draftRevision
             self.loopAdapter = loopAdapter
+            self.lora = lora
         }
 
         /// A memory saved before a value was kept reads as blank for it.
@@ -288,6 +294,7 @@ struct ModelFamilyMemory: Codable, Equatable {
             draft = try c.decodeIfPresent(String.self, forKey: .draft) ?? ""
             draftRevision = try c.decodeIfPresent(String.self, forKey: .draftRevision) ?? ""
             loopAdapter = try c.decodeIfPresent(String.self, forKey: .loopAdapter) ?? ""
+            lora = try c.decodeIfPresent(String.self, forKey: .lora) ?? ""
         }
     }
 
@@ -312,7 +319,8 @@ struct ModelFamilyMemory: Codable, Equatable {
             draft: config.draftModel.trimmingCharacters(in: .whitespacesAndNewlines),
             draftRevision: config.usesDraftRepository
                 ? config.draftRevision.trimmingCharacters(in: .whitespacesAndNewlines) : "",
-            loopAdapter: config.loopAdapterPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            loopAdapter: config.loopAdapterPath.trimmingCharacters(in: .whitespacesAndNewlines),
+            lora: config.loraPath.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
 
@@ -336,6 +344,7 @@ struct ModelFamilyMemory: Codable, Equatable {
         let draft: String
         let draftRevision: String
         let loopAdapter: String
+        let lora: String
         /// What to tell the user happened.
         let message: String
     }
@@ -355,7 +364,7 @@ struct ModelFamilyMemory: Codable, Equatable {
         let oldDraft = [config.draftModel, oldRevision]
         let newDraft = [target.draft, target.draftRevision]
         guard target.visionProjector != oldProjector || newDraft != oldDraft
-            || target.loopAdapter != config.loopAdapterPath else { return nil }
+            || target.loopAdapter != config.loopAdapterPath || target.lora != config.loraPath else { return nil }
 
         var restored: [String] = []
         var cleared: [String] = []
@@ -363,6 +372,7 @@ struct ModelFamilyMemory: Codable, Equatable {
             ("vision projector", [oldProjector], [target.visionProjector]),
             ("draft", oldDraft, newDraft),
             ("loop adapter", [config.loopAdapterPath], [target.loopAdapter]),
+            ("LoRA adapter", [config.loraPath], [target.lora]),
         ] where old != new {
             if new.allSatisfy(\.isEmpty) { cleared.append(name) } else { restored.append(name) }
         }
@@ -379,6 +389,7 @@ struct ModelFamilyMemory: Codable, Equatable {
             draft: target.draft,
             draftRevision: target.draftRevision,
             loopAdapter: target.loopAdapter,
+            lora: target.lora,
             message: sentences.joined(separator: " ")
         )
     }

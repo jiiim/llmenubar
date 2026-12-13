@@ -55,7 +55,7 @@ extension SettingsView {
                     Picker("PLE file cache", selection: $editor.draft.pleFileCache) {
                         ForEach(ServerConfiguration.PLEFileCache.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Text("Reads the scales and biases of an MLX checkpoint's PLE table through the macOS file cache while the Mac has room, so a row the row cache lacks takes one SSD read instead of three. Those pages, about 1.3 GB for Qwen4-35B-A3B, are outside the memory limit and are dropped when memory is short. A GGUF's rows are read without it either way. Needs Splash 1.8.0 or later.")
+                    Text("Reads the rows of a streamed PLE table through the macOS file cache, so a row read before comes from memory instead of the SSD. Those pages are outside the memory limit and are dropped when memory is short. On does it while memory is normal. Auto does it for an MLX checkpoint on a Mac of 48 GB or more, and is Splash 1.8.1's default; Splash 1.8.0 defaults to off. The setting does nothing when PLE table memory is off. Needs Splash 1.8.0 or later; Auto needs 1.8.1.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let error = validationErrors[.pleFileCache] {

@@ -104,7 +104,7 @@ struct SplashBuild: Equatable, Sendable {
     /// The Splash releases whose offline rules and installed-model layout the
     /// offline checks were read from. A later release may have changed either,
     /// so for any other build those checks stay silent and Splash decides.
-    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0"]
+    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1"]
 
     /// Whether the offline checks (what is downloaded, and so what Apply
     /// refuses while working offline) match this build. False for a build
@@ -143,6 +143,37 @@ struct SplashBuild: Equatable, Sendable {
     var supportsNVFP4KV: Bool {
         if let values = serveChoices["--kv-format"] { return values.contains("nvfp4") }
         return version == nil || isAtLeast(Self.nvfp4KVRelease)
+    }
+
+    /// The release that made `--strict-thinking` take `auto` and `off`, for an
+    /// engine whose help lists no values for it.
+    static let strictThinkingValuesRelease = SplashVersion(1, 8, 1)
+
+    /// Whether `--strict-thinking` takes `auto` and `off`. A build between
+    /// releases may have them already, so the values the help lists, as
+    /// `[auto|on|off]`, decide where it lists any; else the release number
+    /// does, and an engine whose release is not known is given the benefit of
+    /// the doubt; the launch reports a value it refuses.
+    var supportsStrictThinkingValues: Bool {
+        if let values = serveChoices["--strict-thinking"] { return values.contains("auto") }
+        return version == nil || isAtLeast(Self.strictThinkingValuesRelease)
+    }
+
+    /// The release whose offline start with a local draft or a LoRA adapter
+    /// serves the installed model as it is, whatever the Hub cache holds.
+    static let installedBaseRelease = SplashVersion(1, 8, 1)
+
+    var reusesInstalledBaseOffline: Bool { isAtLeast(Self.installedBaseRelease) }
+
+    /// The release that made `--ple-file-cache` take `auto`.
+    static let pleFileCacheAutoRelease = SplashVersion(1, 8, 1)
+
+    /// Whether `--ple-file-cache` takes `auto`: the values the help lists decide
+    /// where it lists any, else the release number, and an engine whose release
+    /// is not known is given the benefit of the doubt.
+    var supportsPLEFileCacheAuto: Bool {
+        if let values = serveChoices["--ple-file-cache"] { return values.contains("auto") }
+        return version == nil || isAtLeast(Self.pleFileCacheAutoRelease)
     }
 
     // MARK: Parsing
@@ -185,15 +216,24 @@ struct SplashBuild: Equatable, Sendable {
         pattern: "(?<![A-Za-z0-9-])(--[a-z][a-z0-9]*(?:-[a-z0-9]+)*) \\{([^{}\\s]+)\\}"
     )
 
-    /// The values the help lists in braces after an option, `--kv-format
-    /// {int8,bf16}`, which it gives in the usage and again with the option.
+    /// An option whose optional value is one of several, `--strict-thinking
+    /// [auto|on|off]`, as Splash 1.8.1 words it.
+    private static let optionalChoicesPattern = try! NSRegularExpression(
+        pattern: "(?<![A-Za-z0-9-])(--[a-z][a-z0-9]*(?:-[a-z0-9]+)*) \\[([a-z0-9]+(?:\\|[a-z0-9]+)+)\\]"
+    )
+
+    /// The values the help lists after an option, in braces, `--kv-format
+    /// {int8,bf16}`, or as an optional value in brackets, `--strict-thinking
+    /// [auto|on|off]`, which it gives in the usage and again with the option.
     static func parseServeChoices(fromHelp help: String) -> [String: Set<String>] {
         var choices: [String: Set<String>] = [:]
-        for match in choicesPattern.matches(in: help, range: NSRange(help.startIndex..., in: help)) {
-            guard let flag = Range(match.range(at: 1), in: help), let list = Range(match.range(at: 2), in: help)
-            else { continue }
-            let values = help[list].split(separator: ",").map(String.init)
-            choices[String(help[flag]), default: []].formUnion(values)
+        for (pattern, separator) in [(choicesPattern, Character(",")), (optionalChoicesPattern, Character("|"))] {
+            for match in pattern.matches(in: help, range: NSRange(help.startIndex..., in: help)) {
+                guard let flag = Range(match.range(at: 1), in: help), let list = Range(match.range(at: 2), in: help)
+                else { continue }
+                let values = help[list].split(separator: separator).map(String.init)
+                choices[String(help[flag]), default: []].formUnion(values)
+            }
         }
         return choices
     }

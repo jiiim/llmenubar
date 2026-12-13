@@ -84,10 +84,11 @@ final class ServerConfiguration {
         var argument: String? { self == .standard ? nil : rawValue }
     }
 
-    /// Whether the scales and biases of a streamed PLE table are read through
-    /// the macOS file cache: Splash's `--ple-file-cache`, from 1.8.0.
+    /// Whether the rows of a streamed PLE table are read through the macOS
+    /// file cache: Splash's `--ple-file-cache`, from 1.8.0. Its default is off
+    /// in 1.8.0 and `auto` from 1.8.1, which also takes `auto`.
     enum PLEFileCache: String, Codable, CaseIterable, Equatable {
-        case standard, on, off
+        case standard, auto, on, off
         var argument: String? { self == .standard ? nil : rawValue }
     }
 
@@ -136,6 +137,29 @@ final class ServerConfiguration {
         case everyRequest
     }
 
+    /// Which requests keep thinking until it closes: Splash's `--strict-thinking`.
+    /// From 1.7.8 the option is a flag, which holds every request (`on`); from
+    /// 1.8.1 it also takes `auto`, which holds the requests that offer tools,
+    /// and `off`. Leaving it out lets `SPLASH_STRICT_THINKING` decide, which
+    /// `off` overrides. A setting saved before 1.8.1 held a yes or no, and a
+    /// no left the option out.
+    enum StrictThinking: String, Codable, CaseIterable, Equatable {
+        case standard, off, auto, on
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let flag = try? container.decode(Bool.self) {
+                self = flag ? .on : .standard
+            } else {
+                let text = try container.decode(String.self)
+                guard let mode = Self(rawValue: text) else {
+                    throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown mode \(text)")
+                }
+                self = mode
+            }
+        }
+    }
+
     enum VerifyRows: String, Codable, CaseIterable, Equatable {
         case standard, auto, all
         var argument: String? { self == .standard ? nil : rawValue }
@@ -162,6 +186,9 @@ final class ServerConfiguration {
         /// A looped Qwen4 adapter: `--loop-adapter`. A local folder, from
         /// Splash 1.7.7, or `OWNER/REPO:FOLDER`, from 1.7.8.
         var loopAdapterPath = ""
+        /// A PEFT LoRA adapter folder that Splash applies as it runs: `--lora`,
+        /// from Splash 1.8.1.
+        var loraPath = ""
         var revision = ""
         /// The draft repository's branch, tag or commit, for a Hugging Face
         /// model.
@@ -220,8 +247,8 @@ final class ServerConfiguration {
         var thinkingTokenBudget = ""
         var thinkingEndText = ""
         /// Keeps a request thinking until its thinking closes:
-        /// `--strict-thinking`, from Splash 1.7.8.
-        var strictThinking = false
+        /// `--strict-thinking`, from Splash 1.7.8; `auto`, from 1.8.1.
+        var strictThinking: StrictThinking = .standard
         /// A Jinja chat template that replaces the model's own: `--chat-template-file`.
         var chatTemplatePath = ""
 
@@ -234,6 +261,9 @@ final class ServerConfiguration {
         var queueSize = ""
         var maxConcurrentRequests = ""
         var decodeShare = ""
+        /// The share of GPU time the engine uses, a whole percent from 50 to
+        /// 100: `--gpu-share`, from Splash 1.8.1.
+        var gpuShare = ""
         var samplingTemperature = ""
         var samplingTopP = ""
         var samplingTopK = ""
@@ -691,6 +721,7 @@ extension ServerConfiguration.Config {
         config.draftModel = PathText.isAbsolute(draft) ? path(draft) : draft
         let adapter = trimmed(loopAdapterPath)
         config.loopAdapterPath = PathText.isAbsolute(adapter) ? path(adapter) : adapter
+        config.loraPath = path(loraPath)
         config.revision = trimmed(revision)
         config.draftRevision = trimmed(draftRevision)
         config.host = trimmed(host)
@@ -727,6 +758,7 @@ extension ServerConfiguration.Config {
         config.samplingFrequencyPenalty = trimmed(samplingFrequencyPenalty)
         config.samplingRepetitionPenalty = trimmed(samplingRepetitionPenalty)
         config.decodeShare = trimmed(decodeShare)
+        config.gpuShare = trimmed(gpuShare)
         config.logPath = path(logPath)
         return config
     }
@@ -767,6 +799,7 @@ extension ServerConfiguration.Config {
         visionProjectorPath = c.value(.visionProjectorPath, d.visionProjectorPath)
         draftModel = c.value(.draftModel, d.draftModel)
         loopAdapterPath = c.value(.loopAdapterPath, d.loopAdapterPath)
+        loraPath = c.value(.loraPath, d.loraPath)
         revision = c.value(.revision, d.revision)
         draftRevision = c.value(.draftRevision, d.draftRevision)
         languageOnly = c.value(.languageOnly, d.languageOnly)
@@ -820,6 +853,7 @@ extension ServerConfiguration.Config {
         samplingFrequencyPenalty = c.value(.samplingFrequencyPenalty, d.samplingFrequencyPenalty)
         samplingRepetitionPenalty = c.value(.samplingRepetitionPenalty, d.samplingRepetitionPenalty)
         decodeShare = c.value(.decodeShare, d.decodeShare)
+        gpuShare = c.value(.gpuShare, d.gpuShare)
         verifyRows = c.value(.verifyRows, d.verifyRows)
         allowIdleSleep = c.value(.allowIdleSleep, d.allowIdleSleep)
         logPath = c.value(.logPath, d.logPath)

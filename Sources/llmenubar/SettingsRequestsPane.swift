@@ -44,13 +44,16 @@ extension SettingsView {
                     prompt: "</think>",
                     note: "A sentence that turns to the answer where a thinking budget runs out."
                 )
-                toggleRow(
-                    "Strict thinking",
-                    isOn: $editor.draft.strictThinking,
-                    note: "Leave off unless replies sometimes end with reasoning and no answer or tool call, which a coding agent takes for a finished turn. Qwen4-35B-A3B and Qwen3.8-Flash-Next do this now and then in long turns. On, a reply cannot end until its thinking closes, so thinking that would have stopped runs on and some replies come out differently; Thinking tokens bounds it. It acts on the Qwen models, not on Inkling or Flint. Needs Splash 1.7.8 or later."
-                )
-                if let error = validationErrors[.strictThinking] {
-                    validationLabel(error, for: .strictThinking)
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Strict thinking", selection: $editor.draft.strictThinking) {
+                        ForEach(ServerConfiguration.StrictThinking.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Text("Leave it unset unless replies sometimes end with reasoning and no answer or tool call, which a coding agent takes for a finished turn. Qwen4-35B-A3B and Qwen3.8-Flash-Next do this now and then in long turns. A reply cannot end until its thinking closes, so thinking that would have stopped runs on and some replies come out differently; Thinking tokens bounds it. When tools are available holds the requests that offer tools, as an agent's turns do, and needs Splash 1.8.1 or later. Always holds every request and needs Splash 1.7.8 or later. Off needs Splash 1.8.1 or later and overrides SPLASH_STRICT_THINKING, which Engine default leaves to decide. It acts on the Qwen models, not on Inkling or Flint.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let error = validationErrors[.strictThinking] {
+                        validationLabel(error, for: .strictThinking)
+                    }
                 }
             }
 
@@ -146,6 +149,13 @@ extension SettingsView {
                     field: .decodeShare,
                     prompt: "0.5",
                     note: "Decode time owed per unit of prefill time while other requests decode. 0 alternates one command each."
+                )
+                textRow(
+                    "GPU share",
+                    text: $editor.draft.gpuShare,
+                    field: .gpuShare,
+                    prompt: "100",
+                    note: "The percent of the time the engine keeps the GPU at work, \(SplashOptionValues.gpuShareRange.lowerBound) to \(SplashOptionValues.gpuShareRange.upperBound). Below 100 the GPU draws less power and the fans may slow down, and answers come about that much slower. Needs Splash 1.8.1 or later."
                 )
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("Repeatable answers", selection: $editor.draft.verifyRows) {

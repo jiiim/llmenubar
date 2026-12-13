@@ -167,6 +167,17 @@ final class ProcessManager {
                 return failLaunch("\(file) not readable in the loop adapter folder at \(adapter)")
             }
         }
+        if !configuration.loraPath.isEmpty {
+            let lora = PathText.expandingTilde(configuration.loraPath)
+            var loraIsDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: lora, isDirectory: &loraIsDirectory), loraIsDirectory.boolValue else {
+                return failLaunch("LoRA adapter folder not found at \(lora)")
+            }
+            for file in SplashOptionValues.loraFiles
+            where !FileManager.default.isReadableRegularFile(atPath: (lora as NSString).appendingPathComponent(file)) {
+                return failLaunch("\(file) not readable in the LoRA adapter folder at \(lora)")
+            }
+        }
         let template = PathText.expandingTilde(configuration.chatTemplatePath)
         if !template.isEmpty, !FileManager.default.isReadableRegularFile(atPath: template) {
             return failLaunch("chat template not readable at \(template)")

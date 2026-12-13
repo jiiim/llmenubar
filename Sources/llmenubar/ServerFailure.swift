@@ -103,6 +103,9 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         // What only one pane sets is named first, so a message that also says
         // "model" in passing still opens the pane that can fix it.
         if lowercased.contains("socket") { return .server }
+        if lowercased.contains("--lora") || lowercased.contains("lora adapter") || lowercased.contains("peft") {
+            return .model
+        }
         if lowercased.contains("chat template") || lowercased.contains("loop adapter")
             || lowercased.contains("--loop-adapter") || lowercased.contains("loop_adapter_mlx") {
             return .model
@@ -120,7 +123,7 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         }
         if lowercased.contains("reasoning") || lowercased.contains("thinking")
             || lowercased.contains("sampling") || lowercased.contains("concurrent")
-            || lowercased.contains("--shutdown-timeout") {
+            || lowercased.contains("--shutdown-timeout") || lowercased.contains("--gpu-share") {
             return .requests
         }
         if lowercased.contains("neural engine") || lowercased.contains("calibrat") { return .memory }

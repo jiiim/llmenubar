@@ -320,9 +320,11 @@ enum ModelCache {
         cachedSnapshotRoots(of: repository, revision: revision, in: cache).map(files(inSnapshot:))
     }
 
-    /// Tensor name prefixes belonging to an MLX vision tower (Splash
-    /// `upstream.VISION_TOWER`), omitted when serving `--language-only`.
-    private static let visionTowerPrefixes = ["vision_tower.", "model.visual.", "model.vision_tower."]
+    /// Tensor name prefixes belonging to an MLX vision tower (Splash's
+    /// `kCheckpointPrefixes`, which added `visual.` in 1.8.1; before, the
+    /// installer's `upstream.VISION_TOWER` lacked it), omitted when serving
+    /// `--language-only`.
+    private static let visionTowerPrefixes = ["vision_tower.", "model.visual.", "model.vision_tower.", "visual."]
 
     /// Whether an MLX snapshot supplies an image processor configuration
     /// (`preprocessor_config.json`, or `processor_config.json` containing an

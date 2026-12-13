@@ -85,9 +85,9 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     static let bonsai25Release = SplashVersion(1, 7, 5)
 
     // Largest model first. Every quantized GGUF of each repository, read from
-    // Hugging Face on 2026-12-07. Splash refuses a GGUF that is mostly
-    // unquantized, so BF16 is left out, and of Bonsai's packings it serves
-    // PQ2_0 alone.
+    // Hugging Face on 2026-12-07. Splash before 1.8.1 refuses a GGUF that is
+    // mostly unquantized, so BF16 is left out, and of Bonsai's packings it
+    // serves PQ2_0 alone.
     static let all: [SuggestedModel] = [
         .init(name: flashNext, repository: "unsloth/Qwen3.8-Flash-Next-GGUF", quants: [
             .init("Q8_0", 124.63), .init("UD-Q6_K_XL", 106.88), .init("UD-Q5_K_XL", 96.75),

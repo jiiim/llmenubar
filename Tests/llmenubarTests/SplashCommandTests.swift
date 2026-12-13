@@ -211,12 +211,43 @@ final class SplashCommandTests: XCTestCase {
         config.huggingFaceModel = "mlx-community/Qwen4-35B-A3B-4bit"
         XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--strict-thinking"))
 
-        config.strictThinking = true
+        config.strictThinking = .on
         config.loopAdapterPath = "owner/repo:mlx/default_t2/"
         let args = SplashCommand.arguments(configuration: config)
         XCTAssertTrue(args.contains("--strict-thinking"))
         let at = args.firstIndex(of: "--loop-adapter")
         XCTAssertEqual(at.map { args[$0 + 1] }, "owner/repo:mlx/default_t2/", "a repository is passed as written")
+    }
+
+    func testTheOptionsOfSplash181ReachTheCommand() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "mlx-community/Qwen4-35B-A3B-4bit"
+        let plain = SplashCommand.arguments(configuration: config)
+        for flag in ["--lora", "--gpu-share", "--strict-thinking"] {
+            XCTAssertFalse(plain.contains(flag), flag)
+        }
+
+        config.loraPath = "~/adapters/mine"
+        config.gpuShare = "75"
+        config.strictThinking = .auto
+        let args = SplashCommand.arguments(configuration: config)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        XCTAssertEqual(args.firstIndex(of: "--lora").map { args[$0 + 1] }, home + "/adapters/mine")
+        XCTAssertEqual(args.firstIndex(of: "--gpu-share").map { args[$0 + 1] }, "75")
+        XCTAssertEqual(args.firstIndex(of: "--strict-thinking").map { args[$0 + 1] }, "auto")
+
+        // On is the flag alone, which a release before 1.8.1 takes too.
+        config.strictThinking = .on
+        let on = SplashCommand.arguments(configuration: config)
+        let at = on.firstIndex(of: "--strict-thinking") ?? -1
+        XCTAssertTrue(at >= 0 && (at + 1 == on.count || on[at + 1].hasPrefix("--")), "on has no value")
+
+        // Off is sent, so that it overrides SPLASH_STRICT_THINKING; the default is not.
+        config.strictThinking = .off
+        let off = SplashCommand.arguments(configuration: config)
+        XCTAssertEqual(off.firstIndex(of: "--strict-thinking").map { off[$0 + 1] }, "off")
+        config.strictThinking = .standard
+        XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--strict-thinking"))
     }
 
     func testASocketHostIsGivenToSplashWithItsPathExpanded() {

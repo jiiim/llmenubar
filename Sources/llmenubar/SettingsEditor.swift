@@ -167,6 +167,7 @@ final class SettingsEditor: ObservableObject {
         case .visionProjector: draft.visionProjectorPath = stored
         case .draft: draft.draftModel = stored
         case .loopAdapter: draft.loopAdapterPath = stored
+        case .lora: draft.loraPath = stored
         case .chatTemplate: draft.chatTemplatePath = stored
         case .cacheDirectory: draft.cacheDirectory = stored
         case .logDirectory:
@@ -315,6 +316,7 @@ final class SettingsEditor: ObservableObject {
         draft.draftModel = restoration.draft
         draft.draftRevision = restoration.draftRevision
         draft.loopAdapterPath = restoration.loopAdapter
+        draft.loraPath = restoration.lora
         requestDerivedRefresh()
         showNotice(restoration.message)
     }

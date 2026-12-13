@@ -44,11 +44,12 @@ enum SplashInstallation {
             )
         }
 
-        /// Whether this selection has a verified Splash assembly on disk.
-        /// Touches the disk; call off the main thread.
-        func hasVerifiedAssembly(home: String = NSHomeDirectory()) -> Bool {
+        /// Whether this selection has a verified Splash assembly on disk,
+        /// leaving out the files under `skipping`. Touches the disk; call off
+        /// the main thread.
+        func hasVerifiedAssembly(skipping prefixes: [String] = [], home: String = NSHomeDirectory()) -> Bool {
             guard let linkPath = linkPath(home: home) else { return false }
-            return SplashInstallation.hasVerifiedAssembly(at: linkPath)
+            return SplashInstallation.hasVerifiedAssembly(at: linkPath, skipping: prefixes)
         }
     }
 
@@ -125,6 +126,49 @@ enum SplashInstallation {
             draftModel: config.draftModel,
             draftRevision: config.usesDraftRepository ? config.draftRevision : ""
         )
+    }
+
+    /// An installed selection a start is served from, and the files of it that
+    /// the start leaves unchecked.
+    struct Base: Hashable, Sendable {
+        let selection: Selection
+        let skipping: [String]
+
+        /// Touches the disk; call off the main thread.
+        func hasVerifiedAssembly() -> Bool { selection.hasVerifiedAssembly(skipping: skipping) }
+    }
+
+    /// The installed Hub selections Splash 1.8.1 starts offline from when the
+    /// start brings a local draft or a LoRA adapter (`launcher._installed_base`):
+    /// the model as installed without them, the text-only one first where
+    /// `config` serves text only. A Hub draft is part of the selection. With
+    /// each goes what Splash leaves unchecked in it, the files of a draft the
+    /// start replaces and of a vision tower it does not use. Empty where the
+    /// start brings neither. Does not touch the disk.
+    static func installedBases(
+        for config: ServerConfiguration.Config,
+        process: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [Base] {
+        guard config.modelSource == .huggingFace else { return [] }
+        let draft = config.draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localDraft = PathText.isAbsolute(draft)
+        let lora = config.loraPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard localDraft || !lora.isEmpty else { return [] }
+        let skipping = (localDraft ? ["draft/"] : []) + (config.languageOnly ? ["vision/"] : [])
+        return (config.languageOnly ? [true, false] : [false]).map { languageOnly in
+            Base(
+                selection: Selection(
+                    splashPath: config.splashPath,
+                    dataDirectory: configuredDataDirectory(environmentText: config.environment, process: process),
+                    model: config.huggingFaceModel,
+                    revision: config.revision,
+                    languageOnly: languageOnly,
+                    draftModel: localDraft ? "" : config.draftModel,
+                    draftRevision: config.usesDraftRepository ? config.draftRevision : ""
+                ),
+                skipping: skipping
+            )
+        }
     }
 
     /// The selection link path Splash uses for a Hub model (`install/models.py:selection_link`).
@@ -375,7 +419,10 @@ enum SplashInstallation {
               let targetFormat = record["target_format"] as? String, ["mlx-affine", "gguf"].contains(targetFormat),
               let visionFormat = record["vision_format"] as? String, ["none", "safetensors", "gguf"].contains(visionFormat),
               !isGGUF || isHex(record["metadata"], [64]),
-              let sources = record["sources"] as? [String: Any], Set(sources.keys) == ["target", "draft"],
+              // Splash 1.8.1 adds a third source, the release whose tokenizer
+              // serves a Qwen4 checkpoint that keeps only a tiktoken one.
+              let sources = record["sources"] as? [String: Any],
+              Set(sources.keys).subtracting(["tokenizer"]) == ["target", "draft"],
               let files = record["files"] as? [String: Any]
         else { return false }
         for source in sources.values {
@@ -413,8 +460,13 @@ enum SplashInstallation {
     /// Whether `link` resolves to a Splash assembly that verifies
     /// (`install/assembly.py:verify`): its `model.json` is well-formed, and each
     /// assembly path still links the file it records, with the recorded size and
-    /// times. The content digest is not recomputed.
+    /// times. The content digest is not recomputed. The files under `prefixes`
+    /// are left out, as Splash leaves out those a start does not use.
     static func hasVerifiedAssembly(at link: String) -> Bool {
+        hasVerifiedAssembly(at: link, skipping: [])
+    }
+
+    static func hasVerifiedAssembly(at link: String, skipping prefixes: [String]) -> Bool {
         let manifestPath = (link as NSString).appendingPathComponent("model.json")
         guard let data = FileManager.default.contents(atPath: manifestPath),
               let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -426,7 +478,9 @@ enum SplashInstallation {
         func nanoseconds(_ time: timespec) -> Int64 {
             Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec)
         }
-        for (name, entry) in files {
+        let checked = files.filter { name, _ in !prefixes.contains { name.hasPrefix($0) } }
+        guard !checked.isEmpty else { return false }
+        for (name, entry) in checked {
             let linkPath = (link as NSString).appendingPathComponent(name)
             guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: linkPath),
                   destination == (entry["path"] as? String)

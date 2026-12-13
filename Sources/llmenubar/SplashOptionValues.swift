@@ -18,6 +18,9 @@ enum SplashOptionValues {
     static let loopAdapterWeights = "loop_adapter_mlx.safetensors"
     static let loopAdapterFiles = [loopAdapterManifest, loopAdapterWeights]
 
+    /// The files `--lora` needs in its folder (`install/assembly.py:LORA_FILES`).
+    static let loraFiles = ["adapter_config.json", "adapter_model.safetensors"]
+
     /// `OWNER/REPO:FOLDER`, an adapter's folder in a Hugging Face repository,
     /// which Splash 1.7.8 downloads when it starts. Outer slashes on the folder
     /// are stripped as Splash's `parse_loop_adapter` does; inner empty segments,
@@ -198,6 +201,9 @@ enum SplashOptionValues {
     static let imagePixelRange = 65_536...4_194_304
 
     static let concurrentRequestRange = 1...8
+
+    /// The share of GPU time `--gpu-share` takes, as a whole percent.
+    static let gpuShareRange = 50...100
 
     // MARK: Sampling defaults
 

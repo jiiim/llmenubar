@@ -55,6 +55,7 @@ enum SplashCommand {
         if !adapter.isEmpty {
             args += ["--loop-adapter", PathText.isAbsolute(adapter) ? PathText.expandingTilde(adapter) : adapter]
         }
+        if !config.loraPath.isEmpty { args += ["--lora", PathText.expandingTilde(config.loraPath)] }
         if config.languageOnly { args.append("--language-only") }
         if config.offline { args.append("--offline") }
 
@@ -108,7 +109,13 @@ enum SplashCommand {
         }
         valued("--thinking-token-budget", config.thinkingTokenBudget, into: &args)
         valued("--thinking-end-text", config.thinkingEndText, keepingLeadingWhitespace: true, into: &args)
-        if config.strictThinking { args.append("--strict-thinking") }
+        // On is the flag alone, which every release that has the option takes.
+        switch config.strictThinking {
+        case .standard: break
+        case .off: args += ["--strict-thinking", "off"]
+        case .auto: args += ["--strict-thinking", "auto"]
+        case .on: args.append("--strict-thinking")
+        }
         if !config.chatTemplatePath.isEmpty {
             args += ["--chat-template-file", PathText.expandingTilde(config.chatTemplatePath)]
         }
@@ -123,6 +130,7 @@ enum SplashCommand {
         valued("--queue-size", config.queueSize, into: &args)
         valued("--max-concurrent-requests", config.maxConcurrentRequests, into: &args)
         valued("--decode-share", config.decodeShare, into: &args)
+        valued("--gpu-share", config.gpuShare, into: &args)
         if let rows = config.verifyRows.argument { args += ["--verify-rows", rows] }
         if config.allowIdleSleep { args.append("--allow-idle-sleep") }
 

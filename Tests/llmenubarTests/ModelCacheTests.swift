@@ -506,6 +506,15 @@ final class ModelCacheTests: XCTestCase {
         try place("o/custom-flint", file: "model-00001-of-00002.safetensors")
         XCTAssertTrue(ModelCache.holdsModel("o/custom-flint", languageOnly: false, in: cache.path))
 
+        // Splash 1.8.1 also counts MLX-LM's `visual.` tensors as the vision tower.
+        let visualIndex = Data(#"{"weight_map":{"model.embed.weight":"model-00001-of-00002.safetensors","visual.patch":"model-00002-of-00002.safetensors"}}"#.utf8)
+        try place("o/visual-qwen4", file: "config.json", data: Data(#"{"text_config":{"model_type":"qwen4_exp_text"}}"#.utf8))
+        try place("o/visual-qwen4", file: "tokenizer.json")
+        try place("o/visual-qwen4", file: "tokenizer_config.json")
+        try place("o/visual-qwen4", file: "model.safetensors.index.json", data: visualIndex)
+        try place("o/visual-qwen4", file: "model-00001-of-00002.safetensors")
+        XCTAssertTrue(ModelCache.holdsModel("o/visual-qwen4", languageOnly: true, in: cache.path), "the tower's shard is not the text's")
+
         // 3. Qwen4 MLX requires an image processor config (preprocessor_config.json or processor_config.json with image_processor) when not text-only.
         try place("o/custom-qwen4", file: "config.json", data: Data(#"{"text_config":{"model_type":"qwen4_exp_text"}}"#.utf8))
         try place("o/custom-qwen4", file: "tokenizer-compat/tokenizer.json")
@@ -1325,6 +1334,32 @@ final class ModelCacheSettingTests: XCTestCase {
         let free = try XCTUnwrap(ModelCache.freeBytes(at: NSTemporaryDirectory()))
         let after = try plainlyAvailable()
         XCTAssertLessThanOrEqual(free, max(before, after))
+    }
+}
+
+extension ModelCacheTests {
+    /// Splash 1.8.1 records a third source, `tokenizer`, for a Qwen4 checkpoint
+    /// that keeps only a tiktoken tokenizer (`assembly._well_formed`).
+    func testARecordMayNameATokenizerSourceBesideTargetAndDraft() throws {
+        let target = "\"target\": {\"repo\": \"o/r\", \"revision\": null}"
+        let draft = "\"draft\": {\"repo\": \"o/d\", \"revision\": null}"
+        let release = "{\"repo\": \"Qwen/Qwen4-35B-A3B\", \"revision\": \"\(String(repeating: "c", count: 40))\"}"
+        func isWellFormed(sources: String) throws -> Bool {
+            let json = splashRecordJSON(files: "{\"target/M.gguf\": \(splashRecordEntry("/x"))}")
+            let original = "\"sources\": {\(target), \(draft)}"
+            XCTAssertTrue(json.contains(original), "the fixture's sources")
+            let replaced = json.replacingOccurrences(of: original, with: "\"sources\": {\(sources)}")
+            let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(replaced.utf8)) as? [String: Any])
+            return SplashInstallation.isWellFormedRecord(record)
+        }
+        XCTAssertTrue(try isWellFormed(sources: "\(target), \(draft)"))
+        XCTAssertTrue(try isWellFormed(sources: "\(target), \(draft), \"tokenizer\": \(release)"))
+        XCTAssertFalse(try isWellFormed(sources: "\(target), \"tokenizer\": \(release)"), "the draft is required")
+        XCTAssertFalse(try isWellFormed(sources: "\(target), \(draft), \"other\": \(release)"), "no other source")
+        XCTAssertFalse(
+            try isWellFormed(sources: "\(target), \(draft), \"tokenizer\": {\"repo\": \"o/x\"}"),
+            "a source holds its repo and revision"
+        )
     }
 }
 

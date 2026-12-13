@@ -503,7 +503,8 @@ extension ServerConfiguration.KVFormat {
 extension ServerConfiguration.PLEFileCache {
     var title: String {
         switch self {
-        case .standard: return "Engine default (off)"
+        case .standard: return "Engine default"
+        case .auto: return "Auto"
         case .on: return "On"
         case .off: return "Off"
         }
@@ -583,6 +584,17 @@ extension ServerConfiguration.ReasoningScope {
         switch self {
         case .requestsWithoutOne: return "Requests that set none"
         case .everyRequest: return "Every request"
+        }
+    }
+}
+
+extension ServerConfiguration.StrictThinking {
+    var title: String {
+        switch self {
+        case .standard: return "Engine default"
+        case .off: return "Off"
+        case .auto: return "When tools are available"
+        case .on: return "Always"
         }
     }
 }

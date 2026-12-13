@@ -155,7 +155,11 @@ final class LiveSplashTests: XCTestCase {
         var loopAdapter = base
         loopAdapter.loopAdapterPath = "/tmp/default_t3"
         var strictThinking = base
-        strictThinking.strictThinking = true
+        strictThinking.strictThinking = .on
+        var lora = base
+        lora.loraPath = "/tmp/lora"
+        var gpuShare = base
+        gpuShare.gpuShare = "75"
         var hubLoopAdapter = base
         hubLoopAdapter.loopAdapterPath = "owner/repo:mlx/default_t3"
         var socket = base
@@ -186,6 +190,8 @@ final class LiveSplashTests: XCTestCase {
             ("sampling defaults", sampling, "--sampling-default", .samplingTemperature),
             ("recalibrate the Neural Engine", recalibrate, "--recalibrate-ane", .recalibrateANE),
             ("PLE file cache", pleFileCache, "--ple-file-cache", .pleFileCache),
+            ("LoRA adapter", lora, "--lora", .loraPath),
+            ("GPU share", gpuShare, "--gpu-share", .gpuShare),
         ]
         for item in cases {
             let flagged = item.config.validationErrors(derived: derived)[item.field]
@@ -540,7 +546,7 @@ final class LiveSplashTests: XCTestCase {
         }
 
         var strict = base
-        strict.strictThinking = true
+        strict.strictThinking = .on
         XCTAssertNil(strict.validationErrors(derived: derived)[.strictThinking])
         XCTAssertFalse(try parserRefuses(strict), "--strict-thinking")
 
@@ -567,6 +573,65 @@ final class LiveSplashTests: XCTestCase {
             )
             config.offline = true
             XCTAssertEqual(try parserRefuses(config), item.parserRefuses, "Splash parser: \(item.adapter)")
+        }
+    }
+
+    /// Splash 1.8.1's values for `--strict-thinking`, `--ple-file-cache` and
+    /// `--gpu-share`: the app passes exactly the values Splash's parser takes,
+    /// and refuses the ones it refuses. An engine without them is skipped.
+    ///
+    ///     LLMENUBAR_LIVE_SPLASH=/path/to/splash swift test \
+    ///         --filter LiveSplashTests/testTheOptionsOfSplash181AreTakenAsTheAppSendsThem
+    func testTheOptionsOfSplash181AreTakenAsTheAppSendsThem() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        var base = ServerConfiguration.Config()
+        base.splashPath = splash
+        base.huggingFaceModel = "owner/Qwen4-35B-A3B-does-not-exist:Q4"
+        base.offline = true
+        base.port = 8_799
+        let derived = SplashDerivedState.compute(for: base)
+        guard derived.build.supports("--gpu-share") else { throw XCTSkip("this Splash predates the options of 1.8.1") }
+
+        /// Splash's parser refuses a value with `error: argument`; one it takes
+        /// gets on to the model, which does not exist.
+        func parserRefuses(_ config: ServerConfiguration.Config) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher.executable)
+            process.arguments = launcher.leadingArguments + SplashCommand.arguments(configuration: config)
+            process.environment = SplashCommand.launchEnvironment(configuration: config, launcher: launcher)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return output.contains("error: argument")
+        }
+        func check(_ name: String, _ config: ServerConfiguration.Config, field: ServerConfiguration.Config.Field) throws {
+            let appRefuses = config.validationErrors(derived: derived)[field] != nil
+            XCTAssertEqual(appRefuses, try parserRefuses(config), name)
+        }
+
+        for mode in ServerConfiguration.StrictThinking.allCases {
+            var config = base
+            config.strictThinking = mode
+            try check("strict thinking \(mode)", config, field: .strictThinking)
+            XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking], "\(mode)")
+        }
+        for cache in ServerConfiguration.PLEFileCache.allCases {
+            var config = base
+            config.pleFileCache = cache
+            try check("PLE file cache \(cache)", config, field: .pleFileCache)
+            XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache], "\(cache)")
+        }
+        for share in ["50", "75", "100", "49", "101", "0", "abc", "7.5"] {
+            var config = base
+            config.gpuShare = share
+            try check("GPU share \(share)", config, field: .gpuShare)
         }
     }
 
@@ -837,19 +902,44 @@ final class LiveSplashTests: XCTestCase {
 
     // MARK: - Mirrored Splash source fingerprints
 
-    /// SHA-256 of the Splash 1.8.0 `install/` files whose rules and tables
-    /// LLMenuBar mirrors (offline cache checks, assembly layout, GGUF
-    /// architectures, and model families). Computed from the files at the
-    /// Splash 1.8.0 tag; 1.7.8's `assembly.py`, `models.py` and `gguf.py`
-    /// have the same digests.
-    private static let verifiedSplashFingerprints: [(file: String, sha256: String)] = [
-        ("hub.py", "9cb295bf06666bb9b9f1170f9ec6649765071d72cafc6f43ab5d823434a4dad0"),
-        ("upstream.py", "cb76c29830e640522ca724dab276a4acddde997fc116c987b1517a4e0c062412"),
-        ("assembly.py", "a5fe21acf2afecbd0bac7dd35d039d6b6922456bcb57bd6503a4c56e47aef410"),
-        ("models.py", "2c27412d8e6e9d7ec35cc3d4d3fb4107970b4f73b7290617fb1f56497b6f5706"),
-        ("gguf.py", "d53789302a2c8ee507bd3039a22264724d471065d0886269aab37679575b29e6"),
-        ("families.py", "aa11521dae304434176f055dc4a928dc9c49598e643387c40a18353ba2172691"),
+    /// SHA-256 of the `install/` files whose rules and tables LLMenuBar
+    /// mirrors (offline cache checks, assembly layout, GGUF architectures, and
+    /// model families), computed from the files at each Splash release's tag
+    /// that `SplashBuild.offlineChecksVerified` names. 1.7.8's `assembly.py`,
+    /// `models.py` and `gguf.py` have 1.8.0's digests. Of 1.8.1's changes to
+    /// them, those LLMenuBar mirrors are `assembly._well_formed`, which takes
+    /// a third source named `tokenizer`, and `families.py`, which adds the
+    /// tokenizer release; its hub, upstream and models changes leave the
+    /// reads of `_cached_commits`, `snapshot_of`, `select_gguf`, `_keeping_table`,
+    /// `read_projector` and `selection_link` as they were.
+    private static let verifiedSplashFingerprints: [(release: SplashVersion, files: [(file: String, sha256: String)])] = [
+        (SplashVersion(1, 8, 0), [
+            ("hub.py", "9cb295bf06666bb9b9f1170f9ec6649765071d72cafc6f43ab5d823434a4dad0"),
+            ("upstream.py", "cb76c29830e640522ca724dab276a4acddde997fc116c987b1517a4e0c062412"),
+            ("assembly.py", "a5fe21acf2afecbd0bac7dd35d039d6b6922456bcb57bd6503a4c56e47aef410"),
+            ("models.py", "2c27412d8e6e9d7ec35cc3d4d3fb4107970b4f73b7290617fb1f56497b6f5706"),
+            ("gguf.py", "d53789302a2c8ee507bd3039a22264724d471065d0886269aab37679575b29e6"),
+            ("families.py", "aa11521dae304434176f055dc4a928dc9c49598e643387c40a18353ba2172691"),
+        ]),
+        (SplashVersion(1, 8, 1), [
+            ("hub.py", "caaae7d918c71e3f2f85159f5b767e9ce2bb628c262fb2df45e4c9e07db46a6a"),
+            ("upstream.py", "59535cbad4540e17605de7c14f7b57087cda2b7768a054d1890ca7f3a9ed04a4"),
+            ("assembly.py", "5f871d7eaf7c8b5e885ebe0e291574d07cb0161b0a406353a9ed4fff76edd66f"),
+            ("models.py", "97121b1597796bf2ab8567fd53feb5ce2f355ab47cf3bee3d798902c91552b5a"),
+            ("gguf.py", "e2138c1d0b686f9a97f8b0fa23b56f268bf7e4acb65229dbcd3ae9baa188c9da"),
+            ("families.py", "e5678c61509efad966a406d5019af0825bae42641abc7958d82ee4bb61007aaf"),
+        ]),
     ]
+
+    /// The files of the newest recorded release not after `version`: a build
+    /// after the newest one is held to its files, so a change shows up as a
+    /// mismatch.
+    private static func fingerprints(for version: SplashVersion) -> [(file: String, sha256: String)]? {
+        verifiedSplashFingerprints
+            .filter { $0.release <= version }
+            .max { $0.release < $1.release }?
+            .files
+    }
 
     /// Locate the `install/` directory holding Splash's Python modules from a
     /// resolved `SplashLauncher`: desktop app bundle, source checkout, or
@@ -885,9 +975,12 @@ final class LiveSplashTests: XCTestCase {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func fingerprintMismatches(in installDirectory: URL) -> [String] {
+    /// What differs from the recorded files of the release `version` names, or
+    /// of the newest recorded release before it.
+    static func fingerprintMismatches(in installDirectory: URL, for version: SplashVersion) -> [String] {
+        guard let recorded = fingerprints(for: version) else { return [] }
         var failures: [String] = []
-        for entry in verifiedSplashFingerprints {
+        for entry in recorded {
             let fileURL = installDirectory.appendingPathComponent(entry.file)
             guard let actual = try? sha256Hex(of: fileURL) else {
                 failures.append("\(entry.file): missing or unreadable — re-read before adding this release to `offlineChecksVerified`")
@@ -913,7 +1006,9 @@ final class LiveSplashTests: XCTestCase {
             Self.splashInstallDirectory(for: launcher),
             "could not locate Splash install/ directory from \(splash)"
         )
-        let mismatches = Self.fingerprintMismatches(in: installDir)
+        // A build that is no release, or a source checkout, is held to the newest.
+        let version = build.version ?? SplashVersion(.max, 0, 0)
+        let mismatches = Self.fingerprintMismatches(in: installDir, for: version)
         XCTAssertEqual(mismatches, [], mismatches.joined(separator: "\n"))
     }
 
@@ -924,9 +1019,18 @@ final class LiveSplashTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         try Data("# changed\n".utf8).write(to: dir.appendingPathComponent("hub.py"))
 
-        let mismatches = Self.fingerprintMismatches(in: dir)
-        XCTAssertEqual(mismatches.count, Self.verifiedSplashFingerprints.count)
-        XCTAssertTrue(mismatches[0].contains("hub.py"))
-        XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
+        for release in Self.verifiedSplashFingerprints {
+            let mismatches = Self.fingerprintMismatches(in: dir, for: release.release)
+            XCTAssertEqual(mismatches.count, release.files.count, "\(release.release)")
+            XCTAssertTrue(mismatches[0].contains("hub.py"))
+            XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
+        }
+        let newest = Self.verifiedSplashFingerprints.map(\.release).max()
+        XCTAssertEqual(newest, SplashVersion(1, 8, 1), "the newest recorded release is the newest verified one")
+        XCTAssertEqual(
+            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 0)).count,
+            Self.verifiedSplashFingerprints.last?.files.count,
+            "a later release is held to the newest recorded files"
+        )
     }
 }

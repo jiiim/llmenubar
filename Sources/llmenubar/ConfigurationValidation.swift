@@ -17,6 +17,7 @@ struct SplashDerivedState: Equatable, Sendable {
     var visionProjectorIssue: String?
     var draftIssue: String?
     var loopAdapterIssue: String?
+    var loraIssue: String?
     /// What the engine would fetch from Hugging Face that is not in the cache,
     /// while it works offline: the model, a named draft, a repository's
     /// loop adapter. Each is a message for its field.
@@ -74,7 +75,11 @@ struct SplashDerivedState: Equatable, Sendable {
         var issues: [ServerConfiguration.Config.Field: String] = [:]
         let cache = config.effectiveModelCacheLocation.path
         let installationLink = SplashInstallation.selection(for: config)?.linkPath()
+        // From 1.8.1 a start with a local draft or a LoRA adapter serves the
+        // model as installed without them, whatever the Hub cache holds.
         let installed = installationLink.map(SplashInstallation.hasVerifiedAssembly(at:)) == true
+            || (build.reusesInstalledBaseOffline
+                && SplashInstallation.installedBases(for: config).contains { $0.hasVerifiedAssembly() })
         if config.requiresOfflineCache(for: .huggingFaceModel),
            !installed,
            !ModelCache.holdsModel(
@@ -137,6 +142,18 @@ struct SplashDerivedState: Equatable, Sendable {
                 !FileManager.default.isReadableRegularFile(atPath: (path as NSString).appendingPathComponent($0))
             }) {
                 state.loopAdapterIssue = "Choose a folder that holds \(missing), such as default_t3."
+            }
+        }
+
+        if PathText.isAbsolute(config.loraPath) {
+            let path = PathText.expandingTilde(config.loraPath)
+            var isDirectory: ObjCBool = false
+            if !(FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue) {
+                state.loraIssue = "Choose the folder of a LoRA adapter."
+            } else if let missing = SplashOptionValues.loraFiles.first(where: {
+                !FileManager.default.isReadableRegularFile(atPath: (path as NSString).appendingPathComponent($0))
+            }) {
+                state.loraIssue = "Choose a folder that holds \(missing)."
             }
         }
 
@@ -220,7 +237,7 @@ extension ServerConfiguration.Config {
     /// otherwise just silently hide the error.
     enum Field: String, CaseIterable, Hashable {
         case splashPath
-        case huggingFaceModel, modelPath, localModelName, visionProjectorPath, draftModel, loopAdapterPath, revision, draftRevision
+        case huggingFaceModel, modelPath, localModelName, visionProjectorPath, draftModel, loopAdapterPath, loraPath, revision, draftRevision
         case languageOnly, offline
         case modelCacheDirectory, chatTemplatePath
         case host, port, allowedHosts, allowedOrigins, chatPageEnabled, apiKey, huggingFaceToken
@@ -228,7 +245,7 @@ extension ServerConfiguration.Config {
         case weights, kvFormat, stateFormat, activations, cachedStates, disableANE, recalibrateANE
         case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, persistentCache, cacheDirectory
         case servedModelNames, announceServedName, reasoningEffort, thinkingTokenBudget, thinkingEndText, strictThinking
-        case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout, queueSize, maxConcurrentRequests, decodeShare
+        case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout, queueSize, maxConcurrentRequests, decodeShare, gpuShare
         case samplingTemperature, samplingTopP, samplingTopK, samplingMinP
         case samplingPresencePenalty, samplingFrequencyPenalty, samplingRepetitionPenalty
         case verifyRows, allowIdleSleep
@@ -301,6 +318,13 @@ extension ServerConfiguration.Config {
             } else if derived.build.supports("--loop-adapter"), !derived.build.supportsHubLoopAdapter {
                 // An engine without the option at all is told so below.
                 fail(.loopAdapterPath, "This engine takes a loop adapter folder only. Update the engine, or choose the folder.")
+            }
+        }
+        if !loraPath.isEmpty {
+            if !PathText.isAbsolute(loraPath) {
+                fail(.loraPath, "Choose the adapter's folder with the Choose button.")
+            } else if let issue = derived.loraIssue {
+                fail(.loraPath, issue)
             }
         }
         if offline {
@@ -474,6 +498,17 @@ extension ServerConfiguration.Config {
         check(decodeShare, .decodeShare, "Use a number such as 0.5.", &errors) {
             SplashOptionValues.nonnegativeDecimal($0) != nil
         }
+        check(gpuShare, .gpuShare, "Use a whole percent from \(SplashOptionValues.gpuShareRange.lowerBound) to \(SplashOptionValues.gpuShareRange.upperBound).", &errors) {
+            SplashOptionValues.pythonInteger($0).map(SplashOptionValues.gpuShareRange.contains) ?? false
+        }
+        // An engine without the option is reported with the other options it lacks.
+        if pleFileCache == .auto, derived.build.supports("--ple-file-cache"), !derived.build.supportsPLEFileCacheAuto {
+            fail(.pleFileCache, "This engine takes on or off. Update the engine to Splash 1.8.1 or later, or choose another.")
+        }
+        if strictThinking == .auto || strictThinking == .off, derived.build.supports("--strict-thinking"),
+           !derived.build.supportsStrictThinkingValues {
+            fail(.strictThinking, "This engine takes the option alone, which holds every request. Update the engine to Splash 1.8.1 or later, or choose Always or Engine default.")
+        }
 
         if recalibrateANE, disableANE {
             fail(.recalibrateANE, "The Neural Engine is off, so there is nothing to calibrate. Turn off “Prefill on the GPU alone” or this.")
@@ -537,6 +572,7 @@ extension ServerConfiguration.Config {
         add(.draftModel, "--draft-model", when: !draftModel.isEmpty)
         add(.draftRevision, "--draft-revision", when: usesDraftRepository && hasText(draftRevision))
         add(.loopAdapterPath, "--loop-adapter", when: !loopAdapterPath.isEmpty)
+        add(.loraPath, "--lora", when: !loraPath.isEmpty)
         add(.languageOnly, "--language-only", when: languageOnly)
         add(.offline, "--offline", when: offline)
 
@@ -574,7 +610,7 @@ extension ServerConfiguration.Config {
             when: reasoningEffort != .modelDefault && reasoningScope == .requestsWithoutOne)
         add(.thinkingTokenBudget, "--thinking-token-budget", when: hasText(thinkingTokenBudget))
         add(.thinkingEndText, "--thinking-end-text", when: hasText(thinkingEndText))
-        add(.strictThinking, "--strict-thinking", when: strictThinking)
+        add(.strictThinking, "--strict-thinking", when: strictThinking != .standard)
         add(.chatTemplatePath, "--chat-template-file", when: !chatTemplatePath.isEmpty)
         for parameter in Self.samplingParameters {
             add(parameter.field, "--sampling-default", when: !self[keyPath: parameter.keyPath].isEmpty)
@@ -587,6 +623,7 @@ extension ServerConfiguration.Config {
         add(.queueSize, "--queue-size", when: hasText(queueSize))
         add(.maxConcurrentRequests, "--max-concurrent-requests", when: hasText(maxConcurrentRequests))
         add(.decodeShare, "--decode-share", when: hasText(decodeShare))
+        add(.gpuShare, "--gpu-share", when: hasText(gpuShare))
         add(.verifyRows, "--verify-rows", when: verifyRows != .standard)
         add(.allowIdleSleep, "--allow-idle-sleep", when: allowIdleSleep)
         return options

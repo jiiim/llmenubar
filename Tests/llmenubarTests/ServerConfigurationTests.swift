@@ -213,15 +213,44 @@ final class ServerConfigurationTests: XCTestCase {
 
     func testTheOptionsOfSplash178AreSavedAndLoaded() throws {
         var config = ServerConfiguration.Config()
-        config.strictThinking = true
+        config.strictThinking = .on
         config.loopAdapterPath = " owner/repo:mlx/default_t2 "
         let normalized = config.normalized()
         XCTAssertEqual(normalized.loopAdapterPath, "owner/repo:mlx/default_t2", "a repository is not made a path")
         let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(normalized))
         XCTAssertEqual(decoded, normalized)
-        XCTAssertTrue(decoded.strictThinking)
-        // A configuration saved before 1.7.8 leaves strict thinking off.
-        XCTAssertFalse(try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8)).strictThinking)
+        XCTAssertEqual(decoded.strictThinking, .on)
+        // A configuration saved before 1.7.8 leaves strict thinking to the engine.
+        XCTAssertEqual(try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8)).strictThinking, .standard)
+    }
+
+    func testStrictThinkingSavedAsAYesOrNoStillLoads() throws {
+        func load(_ json: String) throws -> ServerConfiguration.Config {
+            try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try load(#"{"strictThinking":true}"#).strictThinking, .on, "a switch left on is Always")
+        XCTAssertEqual(try load(#"{"strictThinking":false}"#).strictThinking, .standard, "a no left the option out")
+        XCTAssertEqual(try load(#"{"strictThinking":"auto"}"#).strictThinking, .auto)
+        XCTAssertEqual(try load(#"{"strictThinking":"off"}"#).strictThinking, .off)
+        XCTAssertEqual(try load(#"{"strictThinking":"sometimes"}"#).strictThinking, .standard, "an unknown mode is dropped")
+        var config = ServerConfiguration.Config()
+        config.strictThinking = .auto
+        let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(config))
+        XCTAssertEqual(decoded.strictThinking, .auto)
+    }
+
+    func testTheOptionsOfSplash181AreSavedAndLoaded() throws {
+        var config = ServerConfiguration.Config()
+        config.loraPath = "~/adapters/mine/"
+        config.gpuShare = " 75 "
+        let normalized = config.normalized()
+        XCTAssertEqual(normalized.gpuShare, "75")
+        XCTAssertTrue(normalized.loraPath.hasSuffix("adapters/mine") || normalized.loraPath.hasSuffix("adapters/mine/"))
+        let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(normalized))
+        XCTAssertEqual(decoded, normalized)
+        let older = try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8))
+        XCTAssertEqual(older.loraPath, "")
+        XCTAssertEqual(older.gpuShare, "")
     }
 
     func testATildeThatNamesNoHomeIsNotTakenForADraftFolder() {

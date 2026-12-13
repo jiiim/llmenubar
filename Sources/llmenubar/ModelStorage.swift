@@ -678,6 +678,8 @@ struct ModelStorageCheck: Hashable {
     var offlineChecksMatch = false
     /// The Splash installation selection checked beside the Hub cache when offline.
     var installedSelection: SplashInstallation.Selection? = nil
+    /// The installed models a start with a local draft or a LoRA adapter is served from.
+    var installedBases: [SplashInstallation.Base] = []
     /// How the selected engine chooses a shared n-gram table.
     var tableRule: SharedTableRule = .bf16First
 }

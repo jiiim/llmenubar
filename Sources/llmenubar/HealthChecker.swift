@@ -12,7 +12,9 @@ import Foundation
 /// also reports 503 while macOS is under critical memory pressure, which says
 /// nothing about whether the process is alive. Startup therefore waits on
 /// `/ready`, and a running server is watched through `/health`, which answers
-/// 200 for as long as Splash's HTTP server does.
+/// 200 for as long as Splash's HTTP server does. From Splash 1.8.1 it answers 503
+/// while a failed engine has not exited after 30 seconds, which counts as
+/// unreachable like any other answer that is not 200.
 ///
 /// This class is *stateless with respect to the UI* — it reports results via
 /// closures so the owning ServerManager can publish @Published status changes

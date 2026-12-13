@@ -1020,6 +1020,123 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNotNil(brokenIssues[.draftModel])
     }
 
+    /// Splash 1.8.1 starts offline from the model as installed when the start
+    /// brings a local draft or a LoRA adapter, whatever the Hub cache holds.
+    func testAnInstalledBaseServesALocalDraftOrALoRAOfflineFromSplash181() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("splash-base-\(UUID().uuidString)")
+        let emptyCache = root.appendingPathComponent("empty-cache")
+        let splashData = root.appendingPathComponent("splash-data")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: emptyCache, withIntermediateDirectories: true)
+
+        // The installation of the model alone: no draft in its selection.
+        let source = root.appendingPathComponent("blobs/blob123")
+        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let payload = Data("gguf-bytes".utf8)
+        try payload.write(to: source)
+        let modelsDir = splashData.appendingPathComponent("models")
+        let assembly = modelsDir.appendingPathComponent(".resolved/assembly1")
+        try FileManager.default.createDirectory(at: assembly.appendingPathComponent("target"), withIntermediateDirectories: true)
+        let linked = assembly.appendingPathComponent("target/model-Q4.gguf")
+        try FileManager.default.createSymbolicLink(atPath: linked.path, withDestinationPath: source.path)
+        var recorded = stat()
+        XCTAssertEqual(stat(linked.path, &recorded), 0)
+        let manifest: [String: Any] = [
+            "version": 1, "model": "o/qwen4-GGUF:Q4", "family": "Qwen4-35B-A3B",
+            "target_format": "gguf", "vision_format": "none", "metadata": String(repeating: "a", count: 64),
+            "sources": [
+                "target": ["repo": "o/qwen4-GGUF", "revision": String(repeating: "a", count: 40)],
+                "draft": ["repo": "o/draft", "revision": String(repeating: "b", count: 40)],
+            ],
+            "files": [
+                "target/model-Q4.gguf": [
+                    "path": source.path, "bytes": payload.count,
+                    "mtime_ns": Int64(recorded.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_mtimespec.tv_nsec),
+                    "ctime_ns": Int64(recorded.st_ctimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_ctimespec.tv_nsec),
+                    "digest": String(repeating: "b", count: 40),
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: assembly.appendingPathComponent("model.json"))
+        func install(languageOnly: Bool) throws {
+            let link = URL(fileURLWithPath: try XCTUnwrap(SplashInstallation.selectionLink(
+                modelsDirectory: modelsDir.path, model: "o/qwen4-GGUF:Q4", languageOnly: languageOnly
+            )))
+            try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: assembly.path)
+        }
+        try install(languageOnly: false)
+
+        var config = valid()
+        config.huggingFaceModel = "o/qwen4-GGUF:Q4"
+        config.modelCacheDirectory = emptyCache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        config.offline = true
+        let flags: Set<String> = ["--model", "--lora"]
+        let release180 = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
+        let release181 = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: release181)[.huggingFaceModel], "the model itself")
+
+        // A local draft puts its path in the selection, which no installation has.
+        let draft = root.appendingPathComponent("draft")
+        config.draftModel = draft.path
+        config.environment += "\nHF_HUB_CACHE=\(emptyCache.path)"
+        let withDraft = { SplashDerivedState.offlineIssues(for: config, build: $0)[.huggingFaceModel] }
+        XCTAssertNil(withDraft(release181), "1.8.1 serves the installed base")
+        XCTAssertNotNil(withDraft(release180), "1.8.0 selects the draft too, which nothing installed")
+
+        // The line under the Model field says as much.
+        func status(_ build: SplashBuild) -> ModelStorageReport.Outcome {
+            ModelStorageReport.assessOffline(
+                model: config.huggingFaceModel, subject: .model, languageOnly: false,
+                location: ModelCache.effectiveLocation(setting: emptyCache.path, environmentText: ""),
+                revision: "", offlineChecksMatch: true,
+                installedSelection: SplashInstallation.selection(for: config),
+                installedBases: build.reusesInstalledBaseOffline ? SplashInstallation.installedBases(for: config) : []
+            ).outcome
+        }
+        XCTAssertEqual(status(release181), .alreadyDownloaded)
+        XCTAssertEqual(status(release180), .unknown)
+
+        // A LoRA adapter is no part of the selection, in either release.
+        config.draftModel = ""
+        config.loraPath = root.appendingPathComponent("adapter").path
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: release181)[.huggingFaceModel])
+        XCTAssertNil(SplashDerivedState.offlineIssues(for: config, build: release180)[.huggingFaceModel])
+
+        // Text only starts from the text-only installation, then the full one.
+        config.draftModel = draft.path
+        config.languageOnly = true
+        XCTAssertNil(withDraft(release181), "the full installation serves a text-only start")
+        try FileManager.default.removeItem(at: URL(fileURLWithPath: try XCTUnwrap(SplashInstallation.selectionLink(
+            modelsDirectory: modelsDir.path, model: "o/qwen4-GGUF:Q4"
+        ))))
+        XCTAssertNotNil(withDraft(release181), "no installation left")
+        try install(languageOnly: true)
+        XCTAssertNil(withDraft(release181), "the text-only one")
+        config.languageOnly = false
+        XCTAssertNotNil(withDraft(release181), "a start with vision needs the full one")
+
+        // Splash leaves unchecked the files of a draft the start replaces and
+        // of a vision tower a text-only start does not use.
+        var withFiles = manifest
+        var files = try XCTUnwrap(withFiles["files"] as? [String: Any])
+        files["draft/d.safetensors"] = ["path": "/nowhere/d", "bytes": 1, "mtime_ns": 1, "ctime_ns": 1,
+                                        "digest": String(repeating: "c", count: 40)]
+        files["vision/v.safetensors"] = ["path": "/nowhere/v", "bytes": 1, "mtime_ns": 1, "ctime_ns": 1,
+                                         "digest": String(repeating: "d", count: 40)]
+        withFiles["files"] = files
+        try JSONSerialization.data(withJSONObject: withFiles).write(to: assembly.appendingPathComponent("model.json"))
+        try install(languageOnly: false)
+        XCTAssertNotNil(withDraft(release181), "a start with vision checks the tower")
+        config.languageOnly = true
+        XCTAssertNil(withDraft(release181), "a text-only start with its own draft checks neither")
+        config.draftModel = ""
+        XCTAssertNotNil(SplashDerivedState.offlineIssues(for: config, build: release181)[.huggingFaceModel],
+                        "the installed draft is checked where the start keeps it")
+    }
+
     func testOfflineRefusalsStaySilentForASplashWhoseRulesWereNotRead() {
         var config = valid()
         config.huggingFaceModel = "o/m-GGUF:Q4"
@@ -1032,9 +1149,11 @@ final class ConfigurationValidationTests: XCTestCase {
         let flags: Set<String> = ["--model", "--strict-thinking"]
         let release180 = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
         XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: release180).count, 3, "1.8.0 was read too")
+        let release181 = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
+        XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: release181).count, 3, "and 1.8.1")
         for build in [
             SplashBuild(identity: .splash(version: "1.7.9"), serveFlags: flags),
-            SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags),
+            SplashBuild(identity: .splash(version: "1.8.2"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "1.7.8-42-g705ad7ac"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "source checkout"), serveFlags: flags),
@@ -1099,13 +1218,96 @@ final class ConfigurationValidationTests: XCTestCase {
 
     func testStrictThinkingNeedsASplashThatTakesIt() {
         var config = valid()
-        config.strictThinking = true
+        config.strictThinking = .on
         XCTAssertEqual(SettingsPane.containing(.strictThinking), .requests)
         var derived = SplashDerivedState()
         derived.build = SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: ["--model", "--port", "--host"])
         XCTAssertTrue(config.validationErrors(derived: derived)[.strictThinking]?.contains("--strict-thinking") == true)
         derived.build = SplashBuild(identity: .splash(version: "1.7.8"), serveFlags: ["--model", "--port", "--host", "--strict-thinking"])
         XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking])
+    }
+
+    func testStrictThinkingAutoAndOffNeedSplash181() {
+        var config = valid()
+        config.strictThinking = .auto
+        let flags: Set<String> = ["--model", "--port", "--host", "--strict-thinking"]
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.strictThinking], "1.8.0 takes the flag alone")
+        config.strictThinking = .on
+        XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking], "on is the flag alone")
+        config.strictThinking = .standard
+        XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking], "left out")
+        config.strictThinking = .off
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.strictThinking], "1.8.0 takes no value")
+        derived.build = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking], "1.8.1 takes off")
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
+        config.strictThinking = .auto
+        derived.build = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking])
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0-12-gabcdef0"), serveFlags: flags)
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.strictThinking], "a build after 1.8.0 and before 1.8.1")
+        derived.build = SplashBuild(
+            identity: .splash(version: "1.8.0-12-gabcdef0"), serveFlags: flags,
+            serveChoices: ["--strict-thinking": ["auto", "on", "off"]]
+        )
+        XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking], "the values its help lists decide")
+        derived.build = SplashBuild(identity: .unknown, serveFlags: [])
+        XCTAssertNil(config.validationErrors(derived: derived)[.strictThinking], "an engine not inspected is left to Splash")
+    }
+
+    func testTheGPUShareTakesAWholePercentFrom50To100() {
+        var config = valid()
+        XCTAssertEqual(SettingsPane.containing(.gpuShare), .requests)
+        for good in ["50", "75", "100", " 90 ", "075"] {
+            config.gpuShare = good
+            XCTAssertNil(config.validationErrors()[.gpuShare], good)
+        }
+        for bad in ["49", "101", "0", "-60", "75.5", "7e1", "half", "75%"] {
+            config.gpuShare = bad
+            XCTAssertNotNil(config.validationErrors()[.gpuShare], bad)
+        }
+        config.gpuShare = "75"
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: ["--model", "--port", "--host"])
+        XCTAssertTrue(config.validationErrors(derived: derived)[.gpuShare]?.contains("--gpu-share") == true)
+        derived.build = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: ["--model", "--port", "--host", "--gpu-share"])
+        XCTAssertNil(config.validationErrors(derived: derived)[.gpuShare])
+    }
+
+    func testALoRAAdapterIsAFolderWithItsTwoFiles() throws {
+        var config = valid()
+        XCTAssertEqual(SettingsPane.containing(.loraPath), .model)
+        config.loraPath = "adapters/mine"
+        XCTAssertNotNil(config.validationErrors()[.loraPath], "a relative path is not a folder chosen")
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmb-lora-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        config.loraPath = folder.path
+        var derived = SplashDerivedState.compute(for: config) { _ in (.unknown, nil) }
+        XCTAssertEqual(derived.loraIssue, "Choose a folder that holds adapter_config.json.")
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.loraPath])
+
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("adapter_config.json"))
+        derived = SplashDerivedState.compute(for: config) { _ in (.unknown, nil) }
+        XCTAssertEqual(derived.loraIssue, "Choose a folder that holds adapter_model.safetensors.")
+
+        try Data().write(to: folder.appendingPathComponent("adapter_model.safetensors"))
+        derived = SplashDerivedState.compute(for: config) { _ in (.unknown, nil) }
+        XCTAssertNil(derived.loraIssue)
+        XCTAssertNil(config.validationErrors(derived: derived)[.loraPath])
+
+        config.loraPath = folder.appendingPathComponent("missing").path
+        derived = SplashDerivedState.compute(for: config) { _ in (.unknown, nil) }
+        XCTAssertEqual(derived.loraIssue, "Choose the folder of a LoRA adapter.")
+
+        config.loraPath = folder.path
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: ["--model", "--port", "--host"])
+        derived.loraIssue = nil
+        XCTAssertTrue(config.validationErrors(derived: derived)[.loraPath]?.contains("--lora") == true)
     }
 
     func testASocketHostIsCheckedAsAPathAndNeedsASplashThatTakesIt() throws {
@@ -1199,9 +1401,11 @@ final class ConfigurationValidationTests: XCTestCase {
             config.reasoningEffort = .high
             config.thinkingTokenBudget = "4096"
             config.thinkingEndText = "</thought>"
-            config.strictThinking = true
+            config.strictThinking = .auto
             config.chatTemplatePath = "/tmp/chat.jinja"
             config.loopAdapterPath = "owner/adapter:mlx/default_t3"
+            config.loraPath = "/tmp/lora"
+            config.gpuShare = "75"
             config.maxRequestSize = "16M"
             config.maxImagePixels = "1000000"
             config.requestTimeout = "60s"
@@ -1285,6 +1489,47 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache], "unset is not checked")
     }
 
+    func testAnOptionAnEngineLacksIsReportedAsMissingNotAsAValueItDoesNotTake() {
+        var config = valid()
+        config.pleFileCache = .auto
+        config.strictThinking = .auto
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: ["--model", "--port", "--host"])
+        let errors = config.validationErrors(derived: derived)
+        XCTAssertEqual(errors[.pleFileCache], "This engine has no --ple-file-cache option. Update the engine, or clear this setting.")
+        XCTAssertEqual(errors[.strictThinking], "This engine has no --strict-thinking option. Update the engine, or clear this setting.")
+    }
+
+    func testThePortMessageNamesTheRangeOfTheAddress() {
+        var config = valid()
+        config.port = 0
+        XCTAssertEqual(config.validationErrors()[.port], "Use a port from 1024 to 65535, or from 1 with the address 0.0.0.0.")
+        config.host = "0.0.0.0"
+        XCTAssertEqual(config.validationErrors()[.port], "Use a port from 1 to 65535.")
+    }
+
+    func testThePLEFileCacheAutoNeedsSplash181() {
+        var config = valid()
+        config.pleFileCache = .auto
+        XCTAssertEqual(ServerConfiguration.PLEFileCache.auto.argument, "auto")
+        let flags: Set<String> = ["--model", "--port", "--host", "--ple-file-cache"]
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.8.0"), serveFlags: flags)
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.pleFileCache], "1.8.0 takes on or off")
+        config.pleFileCache = .on
+        XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache])
+        config.pleFileCache = .auto
+        derived.build = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache])
+        derived.build = SplashBuild(
+            identity: .splash(version: "1.8.0-12-gabcdef0"), serveFlags: flags,
+            serveChoices: ["--ple-file-cache": ["on", "off", "auto"]]
+        )
+        XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache], "the values its help lists decide")
+        derived.build = SplashBuild(identity: .unknown, serveFlags: [])
+        XCTAssertNil(config.validationErrors(derived: derived)[.pleFileCache], "an engine not inspected")
+    }
+
     func testDisableANEAndDefaultReasoningEffortAreCheckedAgainstBuildCapabilities() {
         var derived = SplashDerivedState()
         derived.build = SplashBuild(identity: .splash(version: "1.0.0"), serveFlags: ["--model", "--port", "--host"])
@@ -1352,13 +1597,5 @@ extension ServerConfiguration.Config {
             else { continue }
             self[keyPath: parameter.keyPath] = parts[1]
         }
-    }
-
-    func testThePortMessageNamesTheRangeOfTheAddress() {
-        var config = valid()
-        config.port = 0
-        XCTAssertEqual(config.validationErrors()[.port], "Use a port from 1024 to 65535, or from 1 with the address 0.0.0.0.")
-        config.host = "0.0.0.0"
-        XCTAssertEqual(config.validationErrors()[.port], "Use a port from 1 to 65535.")
     }
 }

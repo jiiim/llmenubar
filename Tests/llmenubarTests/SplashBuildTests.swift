@@ -139,6 +139,52 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(SplashBuild.unknown.supportsNVFP4KV)
     }
 
+    func testThePLEFileCacheTakesAutoFromSplash181() {
+        func build(_ version: String, _ choices: [String: Set<String>] = [:]) -> SplashBuild {
+            SplashBuild(
+                identity: .splash(version: version), serveFlags: ["--model", "--ple-file-cache"], serveChoices: choices
+            )
+        }
+        XCTAssertFalse(build("1.8.0").supportsPLEFileCacheAuto)
+        XCTAssertFalse(build("1.8.0-12-gabcdef0").supportsPLEFileCacheAuto, "a build before the release")
+        XCTAssertTrue(build("1.8.1").supportsPLEFileCacheAuto)
+        XCTAssertTrue(build("1.9.0").supportsPLEFileCacheAuto)
+        XCTAssertTrue(build("1.8.0-12-gabcdef0", ["--ple-file-cache": ["on", "off", "auto"]]).supportsPLEFileCacheAuto)
+        XCTAssertFalse(build("1.8.1", ["--ple-file-cache": ["on", "off"]]).supportsPLEFileCacheAuto)
+        XCTAssertTrue(build("source checkout").supportsPLEFileCacheAuto, "a release not known is left to Splash")
+        XCTAssertTrue(SplashBuild.unknown.supportsPLEFileCacheAuto)
+
+        // Splash 1.8.1's own help, which lists this option's values in braces
+        // and strict thinking's in brackets.
+        let help = """
+        options:
+          --ple-file-cache {on,off,auto}
+                                read the streamed PLE table's rows through the macOS
+          --strict-thinking [auto|on|off]
+                                while a request's thinking is open, never end its
+        """
+        let choices = SplashBuild.parseServeChoices(fromHelp: help)
+        XCTAssertEqual(choices["--ple-file-cache"], ["on", "off", "auto"])
+        XCTAssertEqual(choices["--strict-thinking"], ["auto", "on", "off"])
+    }
+
+    func testStrictThinkingValuesComeWithSplash181() {
+        func build(_ version: String, _ choices: [String: Set<String>] = [:]) -> SplashBuild {
+            SplashBuild(
+                identity: .splash(version: version), serveFlags: ["--model", "--strict-thinking"], serveChoices: choices
+            )
+        }
+        XCTAssertFalse(build("1.7.8").supportsStrictThinkingValues)
+        XCTAssertFalse(build("1.8.0").supportsStrictThinkingValues)
+        XCTAssertFalse(build("1.8.0-12-gabcdef0").supportsStrictThinkingValues, "a build before the release")
+        XCTAssertTrue(build("1.8.1").supportsStrictThinkingValues)
+        XCTAssertTrue(build("1.9.0").supportsStrictThinkingValues)
+        XCTAssertTrue(build("1.8.0-12-gabcdef0", ["--strict-thinking": ["auto", "on", "off"]]).supportsStrictThinkingValues)
+        XCTAssertFalse(build("1.8.1", ["--strict-thinking": ["on", "off"]]).supportsStrictThinkingValues)
+        XCTAssertTrue(build("source checkout").supportsStrictThinkingValues, "a release not known is left to Splash")
+        XCTAssertTrue(SplashBuild.unknown.supportsStrictThinkingValues)
+    }
+
     func testSupportsGivesTheBenefitOfTheDoubtOnlyWithoutKnowledge() {
         XCTAssertTrue(SplashBuild.unknown.supports("--anything"))
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.5.0"), serveFlags: []).supports("--anything"))

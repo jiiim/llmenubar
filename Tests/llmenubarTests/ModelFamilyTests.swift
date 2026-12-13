@@ -117,6 +117,29 @@ final class ModelFamilyTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ModelFamilyMemory.self, from: old).companions(for: "x")?.loopAdapter, "")
     }
 
+    func testALoRAAdapterBelongsToItsModelFamily() throws {
+        var qwen4 = local("/m/Qwen4-35B-A3B-UD-Q4_K_M.gguf")
+        qwen4.loraPath = "/a/mine"
+        var memory = ModelFamilyMemory()
+        memory.record(qwen4)
+
+        // An adapter made for one model's projections is refused by another.
+        var current = qwen4
+        current.modelPath = "/m/Qwen3.8-27B-Q4_K_M.gguf"
+        let cleared = try XCTUnwrap(memory.restoration(for: "qwen3.8-27b", current: current))
+        XCTAssertEqual(cleared.lora, "")
+        XCTAssertEqual(cleared.message, "Cleared the LoRA adapter, which belongs to the previous model.")
+
+        current.loraPath = ""
+        let back = try XCTUnwrap(memory.restoration(for: ModelFamily.key(of: qwen4) ?? "", current: current))
+        XCTAssertEqual(back.lora, "/a/mine")
+        XCTAssertEqual(back.message, "Restored the LoRA adapter last used with this model.")
+
+        // A memory saved before the adapter existed reads as none.
+        let old = Data(#"{"byFamily":{"x":{"visionProjector":"","draft":""}}}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(ModelFamilyMemory.self, from: old).companions(for: "x")?.lora, "")
+    }
+
     func testAFolderNamedForItsQuantizationTakesTheFamilyOfTheFoldersAboveIt() throws {
         let cache = "/h/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567"
         XCTAssertEqual(ModelFamily.key(localPath: cache + "/UD-Q4_K_M"), "qwen4-35b-a3b")

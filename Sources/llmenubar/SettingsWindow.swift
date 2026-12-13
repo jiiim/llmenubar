@@ -470,7 +470,7 @@ struct SettingsView: View {
         // The log and cache folders default inside ~/Library, which Finder
         // does not list, so the panel has to show them. So does the Hugging
         // Face cache, in ~/.cache, where a loop adapter is looked for.
-        panel.showsHiddenFiles = field == .cacheDirectory || field == .logDirectory || field == .loopAdapter
+        panel.showsHiddenFiles = field == .cacheDirectory || field == .logDirectory || field == .loopAdapter || field == .lora
         if field == .visionProjector || field == .model,
            let ggufType = UTType(filenameExtension: "gguf", conformingTo: .data) {
             panel.allowedContentTypes = field == .model ? [ggufType, .folder] : [ggufType]
@@ -519,6 +519,7 @@ struct SettingsView: View {
         case .visionProjector: return draft.visionProjectorPath
         case .draft: return draft.draftModel
         case .loopAdapter: return draft.loopAdapterPath
+        case .lora: return draft.loraPath
         case .chatTemplate: return draft.chatTemplatePath
         case .cacheDirectory: return draft.cacheDirectory
         case .logDirectory: return PathText.directory(of: draft.logPath)
