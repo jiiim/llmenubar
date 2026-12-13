@@ -268,8 +268,8 @@ extension ServerConfiguration.Config {
             } else if let issue = derived.modelIssue {
                 fail(.modelPath, issue.message)
             }
-            if !localModelName.isEmpty, !SplashModel.isRepositoryID(localModelName) {
-                fail(.localModelName, "Use a name such as local/my-model.")
+            if !localModelName.isEmpty, !SplashModel.isModelID(localModelName) {
+                fail(.localModelName, "Use a name such as local/my-model, or local/my-model:Q4 with a variant.")
             }
             if !languageOnly, !visionProjectorPath.isEmpty {
                 if !PathText.isAbsolute(visionProjectorPath) {

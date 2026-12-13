@@ -394,6 +394,10 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(config.validationErrors()[.localModelName])
         config.localModelName = "huihui"
         XCTAssertNotNil(config.validationErrors()[.localModelName])
+        config.localModelName = "local/check:Q4"
+        XCTAssertNil(config.validationErrors()[.localModelName], "Splash takes a variant on a local name")
+        config.localModelName = "local/check:"
+        XCTAssertNotNil(config.validationErrors()[.localModelName])
         config.localModelName = "local/has space"
         XCTAssertNotNil(config.validationErrors()[.localModelName])
         // A name set for local files is not the Hugging Face model's concern.
