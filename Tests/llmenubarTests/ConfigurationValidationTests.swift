@@ -307,6 +307,22 @@ final class ConfigurationValidationTests: XCTestCase {
             config.port = port
             XCTAssertNil(config.validationErrors()[.port], "\(port)")
         }
+        // macOS lets a plain process bind a privileged port on every address.
+        config.host = "0.0.0.0"
+        for port in [1, 80, 1_023] {
+            config.port = port
+            XCTAssertNil(config.validationErrors()[.port], "0.0.0.0 \(port)")
+        }
+        for port in [0, 65_536, -1] {
+            config.port = port
+            XCTAssertNotNil(config.validationErrors()[.port], "0.0.0.0 \(port)")
+        }
+        config.host = "192.168.1.5"
+        config.port = 80
+        XCTAssertNotNil(config.validationErrors()[.port], "a single address needs root")
+        config.host = "unix:/tmp/splash.sock"
+        XCTAssertNil(config.validationErrors()[.port], "a socket binds no port")
+        config.host = "127.0.0.1"
 
         config.allowedOrigins = "https://a.example, nope"
         XCTAssertNotNil(config.validationErrors()[.allowedOrigins])
@@ -1336,5 +1352,13 @@ extension ServerConfiguration.Config {
             else { continue }
             self[keyPath: parameter.keyPath] = parts[1]
         }
+    }
+
+    func testThePortMessageNamesTheRangeOfTheAddress() {
+        var config = valid()
+        config.port = 0
+        XCTAssertEqual(config.validationErrors()[.port], "Use a port from 1024 to 65535, or from 1 with the address 0.0.0.0.")
+        config.host = "0.0.0.0"
+        XCTAssertEqual(config.validationErrors()[.port], "Use a port from 1 to 65535.")
     }
 }

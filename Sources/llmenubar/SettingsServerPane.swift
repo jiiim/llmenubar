@@ -47,7 +47,9 @@ extension SettingsView {
                     prompt: "8000",
                     note: hostChoiceBinding.wrappedValue == .unixSocket
                         ? "A socket has no port. This one only names the engine's lock file, so two sockets need two ports."
-                        : "From \(ConfigurationLimits.minPort) to \(ConfigurationLimits.maxPort)."
+                        : ConfigurationLimits.minPort(for: ListenAddress(draft.host)) == ConfigurationLimits.minPortOnEveryAddress
+                            ? "From \(ConfigurationLimits.minPortOnEveryAddress) to \(ConfigurationLimits.maxPort)."
+                            : "From \(ConfigurationLimits.minPort) to \(ConfigurationLimits.maxPort), or from 1 with the address 0.0.0.0."
                 )
                 if !ListenAddress(draft.host).isLoopback, ListenAddress(draft.host).isWellFormed, draft.apiKey.isEmpty {
                     Label(

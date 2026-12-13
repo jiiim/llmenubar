@@ -344,8 +344,10 @@ extension ServerConfiguration.Config {
                 fail(.host, "Use an IPv4 address or a host name of letters, digits, dots and hyphens.")
             }
         }
-        if !(ConfigurationLimits.minPort...ConfigurationLimits.maxPort).contains(port) {
-            fail(.port, "Use a port from \(ConfigurationLimits.minPort) to \(ConfigurationLimits.maxPort).")
+        if !(ConfigurationLimits.minPort(for: address)...ConfigurationLimits.maxPort).contains(port) {
+            fail(.port, ConfigurationLimits.minPort(for: address) == ConfigurationLimits.minPortOnEveryAddress
+                ? "Use a port from \(ConfigurationLimits.minPortOnEveryAddress) to \(ConfigurationLimits.maxPort)."
+                : "Use a port from \(ConfigurationLimits.minPort) to \(ConfigurationLimits.maxPort), or from 1 with the address 0.0.0.0.")
         }
         for origin in SplashOptionValues.items(allowedOrigins) where !SplashOptionValues.isOrigin(origin) {
             fail(.allowedOrigins, "“\(origin)” is not an origin such as http://localhost:3000.")

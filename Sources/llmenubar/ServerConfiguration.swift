@@ -630,12 +630,19 @@ final class ServerConfiguration {
 // MARK: - Limits and normalization
 
 enum ConfigurationLimits {
-    /// Ports below 1024 are privileged: binding one needs root, and the app
-    /// launches Splash as a plain child of itself, so the whole range is
-    /// unreachable. Offering it in Settings only buys an error in the server
-    /// log, well after the user has left the field that caused it.
+    /// Ports below 1024 are privileged: binding one to an address needs root,
+    /// and the app launches Splash as a plain child of itself. macOS lets a
+    /// plain process bind them on every address (0.0.0.0), and a UNIX socket
+    /// binds no port. Offering the rest in Settings only buys an error in the
+    /// server log, well after the user has left the field that caused it.
     static let minPort = 1_024
+    static let minPortOnEveryAddress = 1
     static let maxPort = 65_535
+
+    /// The lowest port a plain process can use for a server on `host`.
+    static func minPort(for host: ListenAddress) -> Int {
+        host.kind == .unspecifiedIPv4 || host.kind == .unixSocket ? minPortOnEveryAddress : minPort
+    }
     static let minLogSizeMB = 5
     static let maxLogSizeMB = 128
 }
