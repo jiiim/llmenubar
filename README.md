@@ -25,7 +25,7 @@ LLMenuBar is a lightweight, native macOS menu bar app that starts, stops, and co
   - [DMG](#dmg)
 - [Initial Setup](#initial-setup)
 - [Settings](#settings)
-- [What LLMenuBar Sends](#what-llmenubar-sends)
+- [Privacy and Network Access](#privacy-and-network-access)
 - [Loop Adapters](#loop-adapters)
 - [Uninstall](#uninstall)
   - [Removing Settings, Secrets, and the Log](#removing-settings-secrets-and-the-log)
@@ -126,14 +126,14 @@ The Settings window keeps a draft until you press **Apply**; closing it or press
   <img src="https://raw.githubusercontent.com/jiiim/llmenubar-arr/main/images/settings-general-00A.png" width="688" alt="Settings | General Pane">
 </p>
 
-## What LLMenuBar Sends
+## Privacy and Network Access
 
-Apart from the engine's own downloads, which Splash makes, LLMenuBar sends two kinds of request to the network, both to `huggingface.co`:
+LLMenuBar has no telemetry, analytics, or update checks, and never touches your prompts or responses. Aside from health checks to the local Splash server it manages (and Splash's own model downloads), the only host LLMenuBar contacts is `huggingface.co` — and only when configuring a Hugging Face model or token:
 
-- **The file listing** of the Hugging Face model, draft repository, or loop adapter named in Settings, to tell what is downloaded and how much more space it needs. It is a request for `https://huggingface.co/api/models/OWNER/REPO/revision/REVISION?blobs=true`.
-- **The token check** under the access token field, which asks `https://huggingface.co/api/whoami-v2` whether Hugging Face accepts the token.
+- **Download size and status:** Fetches the file list for the Hugging Face model, draft repository, or loop adapter you entered (`huggingface.co/api/models/...`) so it can show whether the files are already downloaded and whether they fit on disk.
+- **Token verification:** If you enter a Hugging Face access token, checks it against `huggingface.co/api/whoami-v2`. Your token is only sent to `huggingface.co` and is never forwarded on redirects.
 
-The access token goes only to `huggingface.co`, in an `Authorization` header, and a redirect to any other host drops it. **Work offline** on the Model pane stops both requests. With it on, the token is not checked. The status lines read the download folder on this Mac with Splash 1.7.8, 1.8.0 or 1.8.1, and are left out with any other release, whose offline rules LLMenuBar has not read.
+Turning on **Work offline** in **Settings → Model** stops both requests to `huggingface.co` (and passes `--offline` to Splash).
 
 ## Loop Adapters
 
