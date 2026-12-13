@@ -314,6 +314,13 @@ enum SplashOptionValues {
 
     // MARK: Names and lists
 
+    /// `text` without the whitespace and newlines that end it.
+    static func withoutTrailingWhitespace(_ text: String) -> String {
+        var end = text.endIndex
+        while end > text.startIndex, text[text.index(before: end)].isWhitespace { end = text.index(before: end) }
+        return String(text[..<end])
+    }
+
     /// Items of a comma-separated field, trimmed, without empty ones.
     static func items(_ text: String) -> [String] {
         text.split(separator: ",")

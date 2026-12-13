@@ -159,6 +159,14 @@ final class ServerConfigurationTests: XCTestCase {
         }
     }
 
+    func testTheThinkingEndTextKeepsWhatLeadsItAndDropsWhatTrailsIt() {
+        var config = ServerConfiguration.Config()
+        config.thinkingEndText = "  Answer.</think> \n"
+        XCTAssertEqual(config.normalized().thinkingEndText, "  Answer.</think>")
+        config.thinkingEndText = " \n "
+        XCTAssertEqual(config.normalized().thinkingEndText, "", "whitespace alone is no text")
+    }
+
     func testTheOptionsOfSplash174AreSavedAndLoaded() throws {
         var config = ServerConfiguration.Config()
         config.weights = .auto

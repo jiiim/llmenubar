@@ -703,7 +703,9 @@ extension ServerConfiguration.Config {
         config.modelCacheDirectory = path(modelCacheDirectory)
         config.servedModelNames = trimmed(servedModelNames)
         config.thinkingTokenBudget = trimmed(thinkingTokenBudget)
-        config.thinkingEndText = trimmed(thinkingEndText)
+        // Splash keeps what leads the text and needs it to end with </think>.
+        config.thinkingEndText = trimmed(thinkingEndText).isEmpty
+            ? "" : SplashOptionValues.withoutTrailingWhitespace(thinkingEndText)
         config.maxRequestSize = trimmed(maxRequestSize)
         config.maxImagePixels = trimmed(maxImagePixels)
         config.requestTimeout = trimmed(requestTimeout)

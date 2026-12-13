@@ -107,7 +107,7 @@ enum SplashCommand {
             args += [flag, effort]
         }
         valued("--thinking-token-budget", config.thinkingTokenBudget, into: &args)
-        valued("--thinking-end-text", config.thinkingEndText, into: &args)
+        valued("--thinking-end-text", config.thinkingEndText, keepingLeadingWhitespace: true, into: &args)
         if config.strictThinking { args.append("--strict-thinking") }
         if !config.chatTemplatePath.isEmpty {
             args += ["--chat-template-file", PathText.expandingTilde(config.chatTemplatePath)]
@@ -129,11 +129,16 @@ enum SplashCommand {
         return args
     }
 
-    private static func valued(_ flag: String, _ text: String, into args: inout [String]) {
+    /// `keepingLeadingWhitespace` is for a text whose first characters are
+    /// part of it, as a thinking end that continues what the model wrote.
+    private static func valued(
+        _ flag: String, _ text: String, keepingLeadingWhitespace: Bool = false, into args: inout [String]
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let value = keepingLeadingWhitespace ? SplashOptionValues.withoutTrailingWhitespace(text) : trimmed
         // A value that starts with a dash would be read as an option.
-        if trimmed.hasPrefix("-") { args.append("\(flag)=\(trimmed)") } else { args += [flag, trimmed] }
+        if value.hasPrefix("-") { args.append("\(flag)=\(value)") } else { args += [flag, value] }
     }
 
     /// The environment variable that would make Splash refuse the effort this

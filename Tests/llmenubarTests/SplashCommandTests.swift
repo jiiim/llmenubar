@@ -271,6 +271,12 @@ final class SplashCommandTests: XCTestCase {
         var config = base()
         config.thinkingEndText = "-- answer </think>"
         XCTAssertTrue(SplashCommand.arguments(configuration: config).contains("--thinking-end-text=-- answer </think>"))
+        // What leads the text is part of it; what trails it would follow </think>.
+        config.thinkingEndText = "  Answer.</think>  \n"
+        let end = SplashCommand.arguments(configuration: config)
+        XCTAssertEqual(end.firstIndex(of: "--thinking-end-text").map { end[$0 + 1] }, "  Answer.</think>")
+        config.thinkingEndText = "   "
+        XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--thinking-end-text"))
     }
 
     func testZeroIsSentInOneSpelling() {
