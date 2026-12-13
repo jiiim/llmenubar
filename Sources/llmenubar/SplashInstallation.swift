@@ -142,18 +142,19 @@ enum SplashInstallation {
         let rev: String? = trimmedRevision.isEmpty ? nil : trimmedRevision
 
         let trimmedDraft = draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDraftRev = draftRevision.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft: String?
         let draftRev: String?
         if trimmedDraft.isEmpty {
+            // A revision of the family's own draft is part of the selection.
             draft = nil
-            draftRev = nil
+            draftRev = trimmedDraftRev.isEmpty ? nil : trimmedDraftRev
         } else if PathText.isAbsolute(trimmedDraft) {
             let expanded = PathText.expandingTilde(trimmedDraft)
             draft = resolvePath(expanded)
             draftRev = nil
         } else {
             draft = trimmedDraft
-            let trimmedDraftRev = draftRevision.trimmingCharacters(in: .whitespacesAndNewlines)
             draftRev = trimmedDraftRev.isEmpty ? nil : trimmedDraftRev
         }
 

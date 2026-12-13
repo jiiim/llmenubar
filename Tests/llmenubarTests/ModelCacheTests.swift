@@ -576,6 +576,25 @@ final class ModelCacheTests: XCTestCase {
         XCTAssertEqual(HubModelFiles.needed(from: folderOnly, variant: nil, languageOnly: true), [])
     }
 
+    func testARevisionOfTheFamilysOwnDraftIsPartOfTheSelectionLink() {
+        // Vectors from Splash 1.8.1 `install.models.selection_link`: a draft
+        // revision joins the hash where no draft is named.
+        XCTAssertEqual(
+            SplashInstallation.selectionLink(modelsDirectory: "/m", model: "o/m:Q4", draftRevision: "v2"),
+            "/m/.selections/664dadba9453eee769abb9621ed71418d047c21c0b1152e4cb8354089e9ad04d"
+        )
+        XCTAssertEqual(
+            SplashInstallation.selectionLink(
+                modelsDirectory: "/m", model: "o/m:Q4", languageOnly: true, draftRevision: " v2 "
+            ),
+            "/m/.selections/7f42e0449c9a2e5f0a1b77f953e3f0ccfb6ce774f092de7b8275056042d89bdb"
+        )
+        XCTAssertEqual(
+            SplashInstallation.selectionLink(modelsDirectory: "/m", model: "o/m:Q4", draftRevision: ""),
+            "/m/o/m:Q4", "a blank revision is none"
+        )
+    }
+
     func testSplashInstallationSelectionLinksMatchSplash178() throws {
         // Vectors verified against Splash 1.7.8 `install/models.py --models /private/tmp/m ... link`.
         XCTAssertEqual(
