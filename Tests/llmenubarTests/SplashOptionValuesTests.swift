@@ -136,10 +136,10 @@ final class SplashOptionValuesTests: XCTestCase {
     }
 
     func testOrigins() {
-        for origin in ["*", "http://localhost:3000", "https://example.com", "tauri://localhost", "app+x://host", "http://[::1]:8000", "http://a.example:65535"] {
+        for origin in ["*", "http://localhost:3000", "https://example.com", "tauri://localhost", "app+x://host", "http://[::1]:8000", "https://[1:2:3:4:5:6:7:8]", "https://[::ffff:1.2.3.4]", "https://[2001:db8::1]:8443", "http://a.example:65535"] {
             XCTAssertTrue(SplashOptionValues.isOrigin(origin), origin)
         }
-        for origin in ["", "localhost", "http://", "http://a/b", "://x", "http://a b", "1http://x", "http://a?x=1", "http://a#f", "http://u@a", "http://*.a.com", "http://a:", "http://a:port", "http://a:70000", "http://a:1:2", "http://[::1", "http://:80", "http://é.example"] {
+        for origin in ["", "localhost", "http://", "http://a/b", "://x", "http://a b", "1http://x", "http://a?x=1", "http://a#f", "http://u@a", "http://*.a.com", "http://a:", "http://a:port", "http://a:70000", "http://a:1:2", "http://[::1", "https://[oops]", "https://[1:2]", "https://[:::]", "https://[1::2::3]", "https://[1:2:3:4:5:6:7:8:9]", "https://[12345::1]", "https://[]", "https://[1.2.3.4]", "http://[::1]x", "http://:80", "http://é.example"] {
             XCTAssertFalse(SplashOptionValues.isOrigin(origin), origin)
         }
     }

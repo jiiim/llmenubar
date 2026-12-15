@@ -371,6 +371,11 @@ enum SplashOptionValues {
             guard let close = host.firstIndex(of: "]") else { return false }
             let rest = host[host.index(after: close)...]
             host = host[host.index(after: host.startIndex)..<close]
+            // Only an IPv6 address is bracketed.
+            var address = in6_addr()
+            guard host.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." }),
+                  inet_pton(AF_INET6, String(host), &address) == 1
+            else { return false }
             if !rest.isEmpty {
                 guard rest.hasPrefix(":") else { return false }
                 port = rest.dropFirst()
