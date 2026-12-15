@@ -369,6 +369,13 @@ final class ConfigurationValidationTests: XCTestCase {
         }
         config.allowedHosts = "mymac.local, 192.168.1.5, other.example"
         XCTAssertNil(config.validationErrors()[.allowedHosts])
+        config.allowedHosts = "my_mac.local, _dmarc.example"
+        XCTAssertNil(config.validationErrors()[.allowedHosts], "Splash takes the name as the Host header spells it")
+        config.allowedHosts = "my_mac-.local"
+        XCTAssertNotNil(config.validationErrors()[.allowedHosts])
+        config.host = "my_mac.local"
+        config.allowedHosts = ""
+        XCTAssertNotNil(config.validationErrors()[.host], "an underscore is allowed in an allowed host only")
         config.servedModelNames = "-gpt"
         XCTAssertNotNil(config.validationErrors()[.servedModelNames])
         config.thinkingEndText = "-- now the answer. </think>"

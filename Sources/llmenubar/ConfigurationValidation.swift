@@ -379,7 +379,7 @@ extension ServerConfiguration.Config {
         // Splash compares each name with the Host header, which has no port, path
         // or spaces; a leading dash would be read as an option.
         for name in SplashOptionValues.items(allowedHosts)
-        where name.hasPrefix("-") || name.contains("/") || !ListenAddress(name).isWellFormed {
+        where name.hasPrefix("-") || name.contains("/") || !ListenAddress(name).isAllowedHostName {
             fail(.allowedHosts, "“\(name)” is not a host name. Give the name alone, without a port.")
         }
         if !apiKey.isEmpty, apiKey.unicodeScalars.contains(where: { $0.value <= 32 || $0.value >= 127 }) {

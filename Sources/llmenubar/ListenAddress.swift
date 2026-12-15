@@ -110,14 +110,21 @@ struct ListenAddress: Equatable, Sendable {
 
     /// A host name: letters, digits, dots and hyphens, in labels of at most 63
     /// characters that neither start nor end with a hyphen.
-    static func isHostName(_ text: String) -> Bool {
+    static func isHostName(_ text: String, allowingUnderscore: Bool = false) -> Bool {
         let name = text.hasSuffix(".") ? String(text.dropLast()) : text
         guard !name.isEmpty, name.count <= 253 else { return false }
         return name.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
             !label.isEmpty && label.count <= 63
                 && !label.hasPrefix("-") && !label.hasSuffix("-")
-                && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+                && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || (allowingUnderscore && $0 == "_")) }
         }
+    }
+
+    /// Whether the text can be given to `--allowed-host`. Splash compares it
+    /// with the Host header as it is, so a name may also hold an underscore,
+    /// which a host to bind may not.
+    var isAllowedHostName: Bool {
+        kind == .name ? Self.isHostName(bare, allowingUnderscore: true) : isWellFormed
     }
 
     /// Whether the host can be used in a URL and handed to Splash as it is.
