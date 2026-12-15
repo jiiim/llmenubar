@@ -84,7 +84,7 @@ extension SettingsView {
                     text: $editor.draft.shutdownTimeout,
                     field: .shutdownTimeout,
                     prompt: "5",
-                    note: "How long running requests get to finish, up to 15 seconds. 0 or off stops immediately."
+                    note: "How long running requests get to finish, up to 15 seconds. 0 or off stops immediately and needs Splash 1.8.2 or later."
                 )
                 textRow(
                     "Requests at once",

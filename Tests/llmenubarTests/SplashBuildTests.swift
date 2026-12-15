@@ -185,6 +185,20 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(SplashBuild.unknown.supportsStrictThinkingValues)
     }
 
+    func testAZeroStopGraceComesWithSplash182() {
+        func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--shutdown-timeout"])
+        }
+        XCTAssertFalse(build("1.7.4").supportsImmediateShutdown)
+        XCTAssertFalse(build("1.8.1").supportsImmediateShutdown)
+        XCTAssertFalse(build("1.8.1-12-gabcdef0").supportsImmediateShutdown, "a build before the release")
+        XCTAssertTrue(build("1.8.2").supportsImmediateShutdown)
+        XCTAssertTrue(build("1.9.0").supportsImmediateShutdown)
+        XCTAssertTrue(build("source checkout").supportsImmediateShutdown, "a release not known is left to Splash")
+        XCTAssertTrue(SplashBuild.unknown.supportsImmediateShutdown)
+        XCTAssertTrue(SplashBuild(identity: .splash(version: "1.8.2"), serveFlags: []).offlineChecksMatch)
+    }
+
     func testSupportsGivesTheBenefitOfTheDoubtOnlyWithoutKnowledge() {
         XCTAssertTrue(SplashBuild.unknown.supports("--anything"))
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.5.0"), serveFlags: []).supports("--anything"))

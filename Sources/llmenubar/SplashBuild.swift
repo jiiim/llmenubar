@@ -104,7 +104,7 @@ struct SplashBuild: Equatable, Sendable {
     /// The Splash releases whose offline rules and installed-model layout the
     /// offline checks were read from. A later release may have changed either,
     /// so for any other build those checks stay silent and Splash decides.
-    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1"]
+    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2"]
 
     /// Whether the offline checks (what is downloaded, and so what Apply
     /// refuses while working offline) match this build. False for a build
@@ -174,6 +174,20 @@ struct SplashBuild: Equatable, Sendable {
     var supportsPLEFileCacheAuto: Bool {
         if let values = serveChoices["--ple-file-cache"] { return values.contains("auto") }
         return version == nil || isAtLeast(Self.pleFileCacheAutoRelease)
+    }
+
+    /// The release that made `--shutdown-timeout` start with `0` or `off`.
+    /// Before it the launcher passed the zero on as `0.0`, which the server
+    /// refused, so the start failed.
+    static let immediateShutdownRelease = SplashVersion(1, 8, 2)
+
+    /// Whether `--shutdown-timeout` takes `0` and `off`. The help says it does
+    /// in every release that has the option and lists no values to read, so
+    /// the release number decides, and an engine whose release is not known
+    /// is given the benefit of the doubt; the launch reports a value it
+    /// refuses.
+    var supportsImmediateShutdown: Bool {
+        version == nil || isAtLeast(Self.immediateShutdownRelease)
     }
 
     // MARK: Parsing

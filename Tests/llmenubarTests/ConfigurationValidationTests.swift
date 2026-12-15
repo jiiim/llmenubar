@@ -161,7 +161,7 @@ final class ConfigurationValidationTests: XCTestCase {
 
         config.weights = .auto
         config.draftRevision = "main"
-        config.shutdownTimeout = "0"
+        config.shutdownTimeout = "10"
         let errors = config.validationErrors(derived: derived)
         XCTAssertEqual(Set(errors.keys), [.weights, .draftRevision, .shutdownTimeout])
         XCTAssertEqual(SettingsPane.containing(.weights), .memory)
@@ -170,6 +170,58 @@ final class ConfigurationValidationTests: XCTestCase {
             "--model", "--port", "--host", "--weights", "--draft-revision", "--shutdown-timeout",
         ])
         XCTAssertEqual(config.validationErrors(derived: derived), [:])
+    }
+
+    func testAZeroStopGraceNeedsSplash182() {
+        let flags: Set<String> = ["--model", "--port", "--host", "--shutdown-timeout"]
+        func errors(_ text: String, _ build: SplashBuild) -> [ServerConfiguration.Config.Field: String] {
+            var config = valid()
+            config.shutdownTimeout = text
+            var derived = SplashDerivedState()
+            derived.build = build
+            return config.validationErrors(derived: derived)
+        }
+        let release181 = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
+        for text in ["0", "00", " 0 ", "off", "OFF"] {
+            XCTAssertTrue(errors(text, release181)[.shutdownTimeout]?.contains("1.8.2") == true, text)
+        }
+        for text in ["1", "5", "2.5s", "15"] {
+            XCTAssertNil(errors(text, release181)[.shutdownTimeout], text)
+        }
+        XCTAssertNil(errors("", release181)[.shutdownTimeout], "left unset")
+
+        let release182 = SplashBuild(identity: .splash(version: "1.8.2"), serveFlags: flags)
+        let later = SplashBuild(identity: .splash(version: "1.9.0"), serveFlags: flags)
+        let unknown = SplashBuild(identity: .splash(version: "source checkout"), serveFlags: flags)
+        let between = SplashBuild(identity: .splash(version: "1.8.1-12-gabcdef0"), serveFlags: flags)
+        for build in [release182, later, unknown, SplashBuild.unknown] {
+            for text in ["0", "off"] { XCTAssertNil(errors(text, build)[.shutdownTimeout], text) }
+        }
+        XCTAssertNotNil(errors("0", between)[.shutdownTimeout], "a build before the release")
+
+        // An engine without the option is reported with the other options it lacks.
+        let without = SplashBuild(identity: .splash(version: "1.7.3"), serveFlags: ["--model", "--port", "--host"])
+        XCTAssertTrue(errors("0", without)[.shutdownTimeout]?.contains("--shutdown-timeout") == true)
+        XCTAssertFalse(errors("0", without)[.shutdownTimeout]?.contains("1.8.2") == true)
+        XCTAssertNotNil(errors("16", release182)[.shutdownTimeout], "the limit stays 15 seconds")
+    }
+
+    func testTheStopGraceMessageOffersZeroAndOffOnlyWhereTheEngineTakesThem() {
+        let flags: Set<String> = ["--model", "--port", "--host", "--shutdown-timeout"]
+        func message(_ build: SplashBuild) -> String? {
+            var config = valid()
+            config.shutdownTimeout = "20"
+            var derived = SplashDerivedState()
+            derived.build = build
+            return config.validationErrors(derived: derived)[.shutdownTimeout]
+        }
+        let release181 = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
+        XCTAssertEqual(message(release181), "Use a duration above 0 up to 15 seconds, such as 2.5s.")
+        for version in ["1.8.2", "1.9.0", "source checkout"] {
+            let build = SplashBuild(identity: .splash(version: version), serveFlags: flags)
+            XCTAssertEqual(message(build), "Use off, 0, or a duration up to 15 seconds, such as 2.5s.", version)
+        }
+        XCTAssertEqual(message(.unknown), "Use off, 0, or a duration up to 15 seconds, such as 2.5s.")
     }
 
     func testInvalidSavedHistorySpacingOpensCacheSettings() throws {
@@ -1193,9 +1245,11 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: release180).count, 3, "1.8.0 was read too")
         let release181 = SplashBuild(identity: .splash(version: "1.8.1"), serveFlags: flags)
         XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: release181).count, 3, "and 1.8.1")
+        let release182 = SplashBuild(identity: .splash(version: "1.8.2"), serveFlags: flags)
+        XCTAssertEqual(SplashDerivedState.offlineIssues(for: config, build: release182).count, 3, "and 1.8.2")
         for build in [
             SplashBuild(identity: .splash(version: "1.7.9"), serveFlags: flags),
-            SplashBuild(identity: .splash(version: "1.8.2"), serveFlags: flags),
+            SplashBuild(identity: .splash(version: "1.8.3"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "1.7.7"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "1.7.8-42-g705ad7ac"), serveFlags: flags),
             SplashBuild(identity: .splash(version: "source checkout"), serveFlags: flags),

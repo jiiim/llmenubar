@@ -929,6 +929,15 @@ final class LiveSplashTests: XCTestCase {
             ("gguf.py", "e2138c1d0b686f9a97f8b0fa23b56f268bf7e4acb65229dbcd3ae9baa188c9da"),
             ("families.py", "e5678c61509efad966a406d5019af0825bae42641abc7958d82ee4bb61007aaf"),
         ]),
+        // 1.8.2 left all six files as they were in 1.8.1.
+        (SplashVersion(1, 8, 2), [
+            ("hub.py", "caaae7d918c71e3f2f85159f5b767e9ce2bb628c262fb2df45e4c9e07db46a6a"),
+            ("upstream.py", "59535cbad4540e17605de7c14f7b57087cda2b7768a054d1890ca7f3a9ed04a4"),
+            ("assembly.py", "5f871d7eaf7c8b5e885ebe0e291574d07cb0161b0a406353a9ed4fff76edd66f"),
+            ("models.py", "97121b1597796bf2ab8567fd53feb5ce2f355ab47cf3bee3d798902c91552b5a"),
+            ("gguf.py", "e2138c1d0b686f9a97f8b0fa23b56f268bf7e4acb65229dbcd3ae9baa188c9da"),
+            ("families.py", "e5678c61509efad966a406d5019af0825bae42641abc7958d82ee4bb61007aaf"),
+        ]),
     ]
 
     /// The files of the newest recorded release not after `version`: a build
@@ -1026,7 +1035,7 @@ final class LiveSplashTests: XCTestCase {
             XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
         }
         let newest = Self.verifiedSplashFingerprints.map(\.release).max()
-        XCTAssertEqual(newest, SplashVersion(1, 8, 1), "the newest recorded release is the newest verified one")
+        XCTAssertEqual(newest, SplashVersion(1, 8, 2), "the newest recorded release is the newest verified one")
         XCTAssertEqual(
             Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 0)).count,
             Self.verifiedSplashFingerprints.last?.files.count,

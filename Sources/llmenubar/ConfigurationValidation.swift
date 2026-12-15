@@ -501,7 +501,11 @@ extension ServerConfiguration.Config {
         check(requestTimeout, .requestTimeout, "Use a duration such as 30m, 2h or 3600.", &errors) {
             SplashOptionValues.seconds($0) != nil
         }
-        check(shutdownTimeout, .shutdownTimeout, "Use off, 0, or a duration up to 15 seconds, such as 2.5s.", &errors) {
+        // Before Splash 1.8.2 an engine refuses 0 and off, so the message does not offer them.
+        let stopGraceMessage = derived.build.supportsImmediateShutdown
+            ? "Use off, 0, or a duration up to 15 seconds, such as 2.5s."
+            : "Use a duration above 0 up to 15 seconds, such as 2.5s."
+        check(shutdownTimeout, .shutdownTimeout, stopGraceMessage, &errors) {
             SplashOptionValues.isShutdownTimeout($0)
         }
         check(queueSize, .queueSize, "Use a whole number greater than 0.", &errors) {
@@ -523,6 +527,11 @@ extension ServerConfiguration.Config {
         if strictThinking == .auto || strictThinking == .off, derived.build.supports("--strict-thinking"),
            !derived.build.supportsStrictThinkingValues {
             fail(.strictThinking, "This engine takes the option alone, which holds every request. Update the engine to Splash 1.8.1 or later, or choose Always or Engine default.")
+        }
+
+        if SplashOptionValues.isImmediateShutdown(shutdownTimeout), derived.build.supports("--shutdown-timeout"),
+           !derived.build.supportsImmediateShutdown {
+            fail(.shutdownTimeout, "This engine cannot start with 0 or off. Update the engine to Splash 1.8.2 or later, or use a duration above 0, such as 1.")
         }
 
         if recalibrateANE, disableANE {

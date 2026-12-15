@@ -58,7 +58,7 @@ Splash has its own desktop app. LLMenuBar is a menu bar app that runs `splash se
 - macOS 26 or later on an Apple silicon Mac.
 - Splash, installed or built separately: the Splash desktop app, the `splash` command installed with `brew install incoai/tap/splash`, or the `splash` executable from a source checkout. See the [Splash project](https://github.com/incoai/splash) for its requirements.
 
-LLMenuBar 0.0.16 is known to work with Splash 1.6.1 through 1.8.1 and may work with newer releases.
+LLMenuBar 0.0.17 is known to work with Splash 1.6.1 through 1.8.2 and may work with newer releases.
 
 ## Install
 
@@ -119,7 +119,7 @@ The Settings window keeps a draft until you press **Apply**; closing it or press
 - **Memory**: memory and context limits, how long an idle model stays loaded, streaming from the SSD, the PLE file cache (Splash 1.8.0 and later), how 16-bit weights load, KV-cache (4-bit for Qwen4-35B-A3B with Splash 1.8.0 and later), recurrent-state, cached-state, and activation precision, and Neural Engine use and recalibration.
 - **SSD Cache**: the cache size, its daily write budget, how far apart it keeps the points of earlier turns, and whether it is kept across restarts.
 - **API**: the OpenAI and Anthropic endpoints to copy, including this Mac's network names when Splash listens on every network, an optional API key (requested in the browser chat sidebar), and the model names clients may request, including local file names.
-- **Requests**: the thinking effort, for requests that set none or for every request, a thinking token limit and the text that ends it, **Strict thinking** for Qwen models whose replies sometimes stop mid-thought, for every request (Splash 1.7.8 and later) or for requests that offer tools (1.8.1 and later), request limits, how long running requests get when the engine stops, how many requests run at once, how the engine schedules them, the share of GPU time it uses (Splash 1.8.1 and later), and sampling defaults for requests that set none.
+- **Requests**: the thinking effort, for requests that set none or for every request, a thinking token limit and the text that ends it, **Strict thinking** for Qwen models whose replies sometimes stop mid-thought, for every request (Splash 1.7.8 and later) or for requests that offer tools (1.8.1 and later), request limits, how long running requests get when the engine stops, which can be none (Splash 1.8.2 and later), how many requests run at once, how the engine schedules them, the share of GPU time it uses (Splash 1.8.1 and later), and sampling defaults for requests that set none.
 - **Diagnostics**: where the log is kept and how large it may grow, and a switch to make the engine record a crash trace.
 
 <p align="center">

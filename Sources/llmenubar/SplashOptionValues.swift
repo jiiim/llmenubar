@@ -122,8 +122,14 @@ enum SplashOptionValues {
 
     /// Splash drains running requests for up to 15 seconds. Zero or off stops immediately.
     static func isShutdownTimeout(_ text: String) -> Bool {
-        if text.trimmingCharacters(in: .whitespaces).lowercased() == "off" || wholeNumber(text) == 0 { return true }
+        if isImmediateShutdown(text) { return true }
         return seconds(text).map { $0 <= 15 } ?? false
+    }
+
+    /// A stop grace of `off` or `0`: running requests end at once. Splash
+    /// takes it from 1.8.2.
+    static func isImmediateShutdown(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespaces).lowercased() == "off" || wholeNumber(text) == 0
     }
 
     /// A whole number in its one spelling, for the options where Splash takes
