@@ -330,6 +330,35 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(config.validationErrors()[.allowedOrigins])
     }
 
+    func testAnInklingModelMayEndItsThinkingWithItsOwnClose() {
+        var config = valid()
+        config.huggingFaceModel = "owner/Inkling-2-GGUF:Q4"
+        for good in ["Done.</think>", "Done.<|end_message|>", "Done.<|end_message|> \n"] {
+            config.thinkingEndText = good
+            XCTAssertNil(config.validationErrors()[.thinkingEndText], good)
+        }
+        config.thinkingEndText = "Done."
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think> or <|end_message|>.")
+
+        config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        config.thinkingEndText = "Done.<|end_message|>"
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think>.", "only Inkling closes with it")
+    }
+
+    func testALaunchLeavesTheClosingOfALocalModelsThinkingToSplash() {
+        var config = valid()
+        config.modelSource = .local
+        config.modelPath = "/models/m.gguf"
+        var derived = SplashDerivedState()
+        derived.leavesModelIdentityToSplash = true
+        for text in ["Done.<|end_message|>", "Done.</think>"] {
+            config.thinkingEndText = text
+            XCTAssertNil(config.validationErrors(derived: derived)[.thinkingEndText], text)
+        }
+        config.thinkingEndText = "Done."
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.thinkingEndText])
+    }
+
     func testValuesSplashWouldReadAsOptionsOrRefuse() {
         var config = ServerConfiguration.Config()
         config.allowedHosts = "mymac.local, -evil"
@@ -346,6 +375,12 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertNil(config.validationErrors()[.thinkingEndText], "it is sent joined to its option")
         config.thinkingEndText = "Now the answer. </think>"
         XCTAssertNil(config.validationErrors()[.thinkingEndText])
+        for bad in ["Done.", "</thought>", "</think> Done.", "answer"] {
+            config.thinkingEndText = bad
+            XCTAssertNotNil(config.validationErrors()[.thinkingEndText], bad)
+        }
+        config.thinkingEndText = "Answer.</think> \n"
+        XCTAssertNil(config.validationErrors()[.thinkingEndText], "trailing whitespace is dropped before the launch")
     }
 
     func testBlankOptionsAreValidAndBadOnesAreNamed() {
@@ -1400,7 +1435,7 @@ final class ConfigurationValidationTests: XCTestCase {
             config.announceServedName = true
             config.reasoningEffort = .high
             config.thinkingTokenBudget = "4096"
-            config.thinkingEndText = "</thought>"
+            config.thinkingEndText = "</think>"
             config.strictThinking = .auto
             config.chatTemplatePath = "/tmp/chat.jinja"
             config.loopAdapterPath = "owner/adapter:mlx/default_t3"

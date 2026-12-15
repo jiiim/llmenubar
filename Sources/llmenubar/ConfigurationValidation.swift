@@ -473,6 +473,21 @@ extension ServerConfiguration.Config {
         check(thinkingTokenBudget, .thinkingTokenBudget, "Use a whole number of tokens.", &errors) {
             SplashOptionValues.nonnegativeInteger($0) != nil
         }
+        // Splash stops the start of a model whose thinking end text does not end
+        // with the close of its thinking. </think> stands for every model's close;
+        // an Inkling model's own, <|end_message|>, also ends it. How many tokens
+        // the text takes only the tokenizer says.
+        if !thinkingEndText.isEmpty {
+            let text = SplashOptionValues.withoutTrailingWhitespace(thinkingEndText)
+            let inkling = ModelFamily.isInkling(self, localIdentity: derived.localModelIdentity)
+            // A launch has not read a local model's folder, so it may be an Inkling model.
+            let mayBeInkling = inkling || derived.leavesModelIdentityToSplash
+            if !text.hasSuffix("</think>"), !(mayBeInkling && text.hasSuffix("<|end_message|>")) {
+                fail(.thinkingEndText, inkling
+                    ? "The text must end with </think> or <|end_message|>."
+                    : "The text must end with </think>.")
+            }
+        }
 
         // Requests.
         check(maxRequestSize, .maxRequestSize, "Use a size such as 128M.", &errors) {
