@@ -640,6 +640,48 @@ final class LiveSplashTests: XCTestCase {
     /// variable of the kind it does not send, so the real parser must get past
     /// the arguments. The model does not exist, so the run ends there, in
     /// seconds, with Splash's complaint about the model and not about effort.
+    /// The options the engine lists in `serve --help` must each be one the app
+    /// sends, or one it deliberately does not (`--help`; the key travels in
+    /// `SPLASH_API_KEY` so that it stays out of the process list). An option a
+    /// newer Splash adds then fails this test instead of going unnoticed.
+    func testEveryOptionTheEngineListsIsOneTheAppKnows() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        let help = try XCTUnwrap(
+            SplashBuild.run(launcher.executable, launcher.leadingArguments + ["serve", "--help"],
+                            environment: launcher.environment, timeout: 10),
+            "the engine's help should have been read"
+        )
+        XCTAssertEqual(help.status, 0)
+        // An option is declared at the start of a line, after two spaces; a wrapped
+        // line of a description holds one inside its text, cut at its hyphen.
+        let declaration = try NSRegularExpression(pattern: "^  (--[a-z][a-z0-9]*(?:-[a-z0-9]+)*)", options: .anchorsMatchLines)
+        let range = NSRange(help.output.startIndex..., in: help.output)
+        let listed = Set(declaration.matches(in: help.output, range: range).compactMap { match in
+            Range(match.range(at: 1), in: help.output).map { String(help.output[$0]) }
+        })
+        // The oldest supported release, 1.6.1, declares 39 options.
+        XCTAssertGreaterThan(listed.count, 30, "the declarations should have been found: \(listed.count)")
+        XCTAssertTrue(listed.isSuperset(of: ["--model", "--port", "--max-cache-disk"]), "an option that starts another's name is still listed")
+
+        var known: Set<String> = ["--help", "--api-key"]
+        for config in EveryOption.configurations() {
+            let quiet = LocalNetworkNames(hostName: nil, ipv4: nil)
+            known.formUnion(
+                SplashCommand.arguments(configuration: config, networkNames: { quiet })
+                    .filter { $0.hasPrefix("--") }
+                    .map { String($0.split(separator: "=", maxSplits: 1)[0]) }
+            )
+        }
+        XCTAssertEqual(
+            listed.subtracting(known), [],
+            "Splash lists options the app does not send; add them to Settings and to EveryOption"
+        )
+    }
+
     func testAnEffortChosenHereIsNotRefusedForTheOtherKindsVariable() throws {
         guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
         else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
