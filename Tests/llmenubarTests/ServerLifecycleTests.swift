@@ -12,6 +12,58 @@ final class ServerLifecycleTests: XCTestCase {
         XCTAssertEqual(model.status, .running(pid: 42))
     }
 
+    func testAStartAtLaunchShowsStartingAndResetsTheRestartBudget() {
+        var model = ServerLifecycle()
+        let first = UUID(), second = UUID()
+        running(&model, id: first)
+        _ = model.handle(.exited(first, false, "failure"))
+        _ = model.handle(.portAvailable(first, second))
+        _ = model.handle(.launched(second, 43))
+        _ = model.handle(.ready(second))
+        _ = model.handle(.exited(second, false, "again"))
+        XCTAssertTrue(model.restartAttempted)
+
+        let attempt = UUID()
+        _ = model.handle(.start(attempt, .atLaunch))
+        XCTAssertEqual(model.status, .starting)
+        XCTAssertFalse(model.restartAttempted)
+        let failure = model.handle(.launchFailed(attempt, "bad executable"))
+        XCTAssertTrue(failure.contains {
+            if case .launchFailure(_, .atLaunch) = $0 { return true }
+            return false
+        })
+    }
+
+    func testAStartAtLaunchThatWaitsShowsStartingUntilItsFilesAreThere() {
+        var model = ServerLifecycle()
+        let id = UUID()
+        let waiting = model.handle(.prepare(id))
+        XCTAssertEqual(model.status, .starting)
+        XCTAssertTrue(waiting.contains { if case .awaitFiles(id) = $0 { return true }; return false })
+        XCTAssertTrue(model.handle(.prepared(UUID())).isEmpty, "a stale wait cannot launch")
+        XCTAssertTrue(model.handle(.start(UUID(), .manual)).isEmpty)
+        let launching = model.handle(.prepared(id))
+        XCTAssertTrue(launching.contains { if case .launch(id) = $0 { return true }; return false })
+        _ = model.handle(.launched(id, 42))
+        _ = model.handle(.ready(id))
+        XCTAssertEqual(model.status, .running(pid: 42))
+        XCTAssertTrue(model.handle(.prepare(UUID())).isEmpty, "a running server is not prepared again")
+    }
+
+    func testStopAndQuitEndAWaitingStartAtLaunch() {
+        var stopped = ServerLifecycle()
+        let first = UUID()
+        _ = stopped.handle(.prepare(first))
+        XCTAssertTrue(stopped.handle(.stop).contains { if case .stopMonitoring = $0 { return true }; return false })
+        XCTAssertEqual(stopped.status, .stopped)
+        XCTAssertTrue(stopped.handle(.prepared(first)).isEmpty)
+
+        var quitting = ServerLifecycle()
+        _ = quitting.handle(.prepare(UUID()))
+        XCTAssertTrue(quitting.handle(.quit).contains { if case .completeQuit = $0 { return true }; return false })
+        XCTAssertTrue(quitting.handle(.prepare(UUID())).isEmpty)
+    }
+
     func testStopSupersedesRestartAndHealthFailure() {
         for restart in [false, true] {
             var model = ServerLifecycle()

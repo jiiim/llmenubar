@@ -13,6 +13,15 @@ enum PathText {
         (path as NSString).expandingTildeInPath
     }
 
+    /// `/Volumes/NAME` when the absolute `path` is on that volume and it is
+    /// not mounted; otherwise nil. A relative path is on no volume.
+    static func unmountedVolume(of path: String, fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:)) -> String? {
+        let components = ((expandingTilde(path) as NSString).standardizingPath as NSString).pathComponents
+        guard components.count >= 3, components[0] == "/", components[1] == "Volumes" else { return nil }
+        let volume = "/Volumes/" + components[2]
+        return fileExists(volume) ? nil : volume
+    }
+
     /// Normalize redundant separators and dot components without turning a
     /// relative path into an absolute one.
     static func normalizing(_ path: String) -> String {

@@ -3,6 +3,7 @@
 
 import AppKit
 import CoreServices.AE
+import os
 import SwiftUI
 import UserNotifications
 
@@ -23,6 +24,7 @@ private struct AppSettingsScene: Scene {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     NSMenuItemValidation, @preconcurrency UNUserNotificationCenterDelegate {
+    private let launchLog = OSLog(subsystem: "com.jiiim.llmenubar", category: "launch")
     /// macOS 26's scene representation API keeps the SwiftUI Settings scene
     /// available to this AppKit lifecycle.
     private lazy var settingsScene: NSHostingSceneRepresentation<AppSettingsScene> =
@@ -105,6 +107,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
         } else {
             requestNotificationAuthorization()
+            // Deferred one turn, like setup above, so AppKit finishes launching
+            // and the status item appears before the launch's synchronous
+            // checks run on the main thread.
+            if server.startsServerAtLaunch {
+                let atLogin = LoginLaunch.isLoginItem(NSAppleEventManager.shared().currentAppleEvent)
+                os_log("start at launch; opened as a login item: %{public}@",
+                       log: launchLog, type: .info, atLogin ? "yes" : "no")
+                DispatchQueue.main.async { [weak self] in
+                    self?.server.startAtLaunch(timeout: LoginLaunch.wait(atLogin: atLogin))
+                }
+            }
         }
     }
 

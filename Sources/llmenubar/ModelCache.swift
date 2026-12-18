@@ -105,11 +105,7 @@ enum ModelCache {
         guard !candidate.isEmpty else { return nil }
         // Under /Volumes, a volume that is not mounted must not read as the
         // boot disk's space.
-        let components = (path as NSString).pathComponents
-        if components.count > 2, components[1] == "Volumes",
-           !FileManager.default.fileExists(atPath: "/Volumes/" + components[2]) {
-            return nil
-        }
+        if PathText.unmountedVolume(of: path) != nil { return nil }
         // "Important usage" counts space macOS could purge; a download cannot
         // use that, and `df` does not show it. Take the smaller of the two.
         let values = try? URL(fileURLWithPath: candidate).resourceValues(forKeys: [

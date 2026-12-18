@@ -1258,6 +1258,19 @@ final class ModelCacheSettingTests: XCTestCase {
 
         config.modelCacheDirectory = "/Volumes/llmenubar-not-mounted-\(UUID().uuidString)/hf"
         XCTAssertEqual(config.validationErrors()[.modelCacheDirectory], "That folder's disk is not connected.")
+        // Working offline, by the switch or by HF_HUB_OFFLINE, an installed model
+        // starts without the cache.
+        var offlineByEnvironment = config
+        offlineByEnvironment.environment = "HF_HUB_OFFLINE=1"
+        XCTAssertNil(offlineByEnvironment.validationErrors()[.modelCacheDirectory])
+        offlineByEnvironment.environment = "HF_HUB_OFFLINE=0"
+        XCTAssertEqual(
+            offlineByEnvironment.validationErrors()[.modelCacheDirectory], "That folder's disk is not connected.")
+
+        // The variable the app inherited counts, and a caller's environment is the one read.
+        XCTAssertNil(config.validationErrors(process: ["HF_HUB_OFFLINE": "1"])[.modelCacheDirectory])
+        XCTAssertEqual(
+            config.validationErrors(process: [:])[.modelCacheDirectory], "That folder's disk is not connected.")
 
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-file-\(UUID().uuidString)")
         FileManager.default.createFile(atPath: file.path, contents: Data())

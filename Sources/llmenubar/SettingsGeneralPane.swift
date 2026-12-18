@@ -28,6 +28,8 @@ extension SettingsView {
             Section("Application") {
                 Toggle("Launch at login", isOn: launchAtLoginBinding)
                     .help("Changes take effect immediately.")
+                Toggle("Start the server when LLMenuBar opens", isOn: startAtLaunchBinding)
+                    .help("Starts the server with the applied settings each time LLMenuBar opens, including at login. If a file it needs is missing, such as one on a drive not mounted yet, it waits up to 30 seconds at login and 10 otherwise.")
                 Toggle(
                     "Show generation speed in menu bar",
                     isOn: performanceDisplayBinding

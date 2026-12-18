@@ -138,58 +138,11 @@ final class ProcessManager {
         portWaiter.cancelPortWait()
         forceKillTimer?.cancel(); forceKillTimer = nil
 
-        let resolvedSplashPath = PathText.expandingTilde(configuration.splashPath)
-
-        // Persisted or externally edited configuration must not bypass basic
-        // file checks at the process boundary.
-        guard case .success(let launcher) = SplashLauncher.resolve(path: resolvedSplashPath) else {
-            return failLaunch("splash not found or not executable at \(resolvedSplashPath)")
+        if let issue = Self.preflightFailure(for: configuration) {
+            return failLaunch(issue)
         }
-        if configuration.modelSource == .local {
-            if case .failure(let issue) = SplashModel.inspectLocalModel(atPath: configuration.modelPath) {
-                return failLaunch(issue.launchMessage(at: PathText.expandingTilde(configuration.modelPath)))
-            }
-            let projector = PathText.expandingTilde(configuration.visionProjectorPath)
-            if !configuration.languageOnly, !projector.isEmpty,
-               !FileManager.default.isReadableRegularFile(atPath: projector) {
-                return failLaunch("vision projector not readable at \(projector)")
-            }
-        }
-        // A repository's adapter has no folder here: Splash downloads it.
-        if PathText.isAbsolute(configuration.loopAdapterPath) {
-            let adapter = PathText.expandingTilde(configuration.loopAdapterPath)
-            var adapterIsDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: adapter, isDirectory: &adapterIsDirectory), adapterIsDirectory.boolValue else {
-                return failLaunch("loop adapter folder not found at \(adapter)")
-            }
-            for file in SplashOptionValues.loopAdapterFiles
-            where !FileManager.default.isReadableRegularFile(atPath: (adapter as NSString).appendingPathComponent(file)) {
-                return failLaunch("\(file) not readable in the loop adapter folder at \(adapter)")
-            }
-        }
-        if !configuration.loraPath.isEmpty {
-            let lora = PathText.expandingTilde(configuration.loraPath)
-            var loraIsDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: lora, isDirectory: &loraIsDirectory), loraIsDirectory.boolValue else {
-                return failLaunch("LoRA adapter folder not found at \(lora)")
-            }
-            for file in SplashOptionValues.loraFiles
-            where !FileManager.default.isReadableRegularFile(atPath: (lora as NSString).appendingPathComponent(file)) {
-                return failLaunch("\(file) not readable in the LoRA adapter folder at \(lora)")
-            }
-        }
-        let template = PathText.expandingTilde(configuration.chatTemplatePath)
-        if !template.isEmpty, !FileManager.default.isReadableRegularFile(atPath: template) {
-            return failLaunch("chat template not readable at \(template)")
-        }
-        // Model-family checks (context above 1,010,000 tokens and Qwen4-only
-        // loop adapters) take reading a local model's folder, which Settings
-        // did off the main queue. Splash refuses a context or adapter its
-        // model cannot serve, and says so in the log.
-        var derived = SplashDerivedState()
-        derived.leavesModelIdentityToSplash = configuration.modelSource == .local
-        if let firstError = configuration.firstValidationError(derived: derived) {
-            return failLaunch("Invalid server configuration: \(firstError)")
+        guard case .success(let launcher) = SplashLauncher.resolve(path: configuration.splashPath) else {
+            return failLaunch(Self.splashMissing(configuration))
         }
 
         let address = ListenAddress(configuration.host)
@@ -328,6 +281,178 @@ final class ProcessManager {
             cleanup()
             return failLaunch(message)
         }
+    }
+
+    /// The first file or volume the launch needs that is missing or
+    /// unreadable, as the launch failure says it, or nil when all are there.
+    /// No side effects, so a start that waits for a drive to mount can ask
+    /// again.
+    static func missingFile(
+        for configuration: ServerConfiguration.Config,
+        processEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        guard case .success = SplashLauncher.resolve(path: configuration.splashPath) else {
+            return splashMissing(configuration)
+        }
+        if configuration.modelSource == .local {
+            if case .failure(let issue) = SplashModel.inspectLocalModel(atPath: configuration.modelPath) {
+                return issue.launchMessage(at: PathText.expandingTilde(configuration.modelPath))
+            }
+            let projector = PathText.expandingTilde(configuration.visionProjectorPath)
+            if !configuration.languageOnly, !projector.isEmpty,
+               !FileManager.default.isReadableRegularFile(atPath: projector) {
+                return "vision projector not readable at \(projector)"
+            }
+        }
+        // A repository's adapter has no folder here: Splash downloads it.
+        if PathText.isAbsolute(configuration.loopAdapterPath) {
+            let adapter = PathText.expandingTilde(configuration.loopAdapterPath)
+            var adapterIsDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: adapter, isDirectory: &adapterIsDirectory), adapterIsDirectory.boolValue else {
+                return "loop adapter folder not found at \(adapter)"
+            }
+            for file in SplashOptionValues.loopAdapterFiles
+            where !FileManager.default.isReadableRegularFile(atPath: (adapter as NSString).appendingPathComponent(file)) {
+                return "\(file) not readable in the loop adapter folder at \(adapter)"
+            }
+        }
+        if !configuration.loraPath.isEmpty {
+            let lora = PathText.expandingTilde(configuration.loraPath)
+            var loraIsDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: lora, isDirectory: &loraIsDirectory), loraIsDirectory.boolValue else {
+                return "LoRA adapter folder not found at \(lora)"
+            }
+            for file in SplashOptionValues.loraFiles
+            where !FileManager.default.isReadableRegularFile(atPath: (lora as NSString).appendingPathComponent(file)) {
+                return "\(file) not readable in the LoRA adapter folder at \(lora)"
+            }
+        }
+        if PathText.isAbsolute(configuration.draftModel) {
+            let draft = PathText.expandingTilde(configuration.draftModel)
+            var draftIsDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: draft, isDirectory: &draftIsDirectory), draftIsDirectory.boolValue else {
+                return "draft model folder not found at \(draft)"
+            }
+        }
+        let template = PathText.expandingTilde(configuration.chatTemplatePath)
+        if !template.isEmpty, !FileManager.default.isReadableRegularFile(atPath: template) {
+            return "chat template not readable at \(template)"
+        }
+        // A relative socket path is the validation's to refuse, at once.
+        if let socket = ListenAddress(configuration.host).socketPath, socket.hasPrefix("/") {
+            let folder = (socket as NSString).deletingLastPathComponent
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
+                return "The folder for the socket does not exist: \(folder)."
+            }
+        }
+        // Folders the launch or Splash writes into: on a volume that is not
+        // mounted, they would be made on the boot disk or not at all.
+        if usesModelCache(configuration) {
+            // Working offline, an installed Hugging Face model needs no
+            // cache: that case is only waited for, in `awaitedFile`. A local
+            // model is prepared from its files and the family's draft in
+            // the cache, offline or not.
+            let installedMayServe = configuration.modelSource == .huggingFace
+                && configuration.startsOffline(process: processEnvironment)
+            if !installedMayServe, let volume = modelCacheVolume(configuration, processEnvironment) {
+                return "the model cache's volume \(volume) is not mounted"
+            }
+        }
+        // Splash prepares every model, a local one too, in its data folder.
+        let data = SplashInstallation.configuredDataDirectory(
+            environmentText: configuration.environment, process: processEnvironment
+        )
+        if let volume = PathText.unmountedVolume(of: data) {
+            return "the Splash data folder's volume \(volume) is not mounted"
+        }
+        if configuration.usesSSDCache, configuration.persistentCache,
+           let volume = PathText.unmountedVolume(of: configuration.cacheDirectory) {
+            return "the SSD cache folder's volume \(volume) is not mounted"
+        }
+        if let volume = PathText.unmountedVolume(of: configuration.logPath) {
+            return "the log's volume \(volume) is not mounted"
+        }
+        return nil
+    }
+
+    /// Why the launch would refuse `configuration` before spawning anything,
+    /// or nil. Persisted or externally edited configuration must not bypass
+    /// basic file checks at the process boundary.
+    static func preflightFailure(
+        for configuration: ServerConfiguration.Config,
+        processEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        if let missing = missingFile(for: configuration, processEnvironment: processEnvironment) {
+            return missing
+        }
+        // Model-family checks (context above 1,010,000 tokens and Qwen4-only
+        // loop adapters) take reading a local model's folder, which Settings
+        // did off the main queue. Splash refuses a context or adapter its
+        // model cannot serve, and says so in the log.
+        var derived = SplashDerivedState()
+        derived.leavesModelIdentityToSplash = configuration.modelSource == .local
+        if let firstError = configuration.firstValidationError(derived: derived, process: processEnvironment) {
+            return "Invalid server configuration: \(firstError)"
+        }
+        return nil
+    }
+
+    /// What a start at launch waits for before it launches: everything in
+    /// `missingFile`, and the model cache's volume while working offline,
+    /// which the launch itself does not require, since an installed model
+    /// starts without it.
+    static func awaitedFile(
+        for configuration: ServerConfiguration.Config,
+        processEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        if let missing = missingFile(for: configuration, processEnvironment: processEnvironment) { return missing }
+        if usesModelCache(configuration), let volume = modelCacheVolume(configuration, processEnvironment) {
+            return "the model cache's volume \(volume) is not mounted"
+        }
+        return nil
+    }
+
+    private static func modelCacheVolume(
+        _ configuration: ServerConfiguration.Config, _ processEnvironment: [String: String]
+    ) -> String? {
+        PathText.unmountedVolume(of: configuration.effectiveModelCacheLocation(process: processEnvironment).path)
+    }
+
+    /// Whether Splash reads or fills the model cache: a Hugging Face model, a
+    /// draft or loop adapter named by repository, a local model with no
+    /// draft folder, whose draft is the family's, taken from the cache, or a
+    /// local MLX folder that keeps only a tiktoken tokenizer, which Splash
+    /// serves with its release's tokenizer files from the cache.
+    private static func usesModelCache(_ configuration: ServerConfiguration.Config) -> Bool {
+        func isRepository(_ value: String) -> Bool {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && !PathText.isAbsolute(trimmed)
+        }
+        let familyDraft = configuration.draftModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return configuration.modelSource == .huggingFace
+            || familyDraft
+            || isRepository(configuration.draftModel)
+            || isRepository(configuration.loopAdapterPath)
+            || keepsOnlyATiktokenTokenizer(configuration)
+    }
+
+    /// Whether the local model is an MLX folder with `tiktoken.model` and no
+    /// `tokenizer.json`, at its root or in `tokenizer-compat/`.
+    private static func keepsOnlyATiktokenTokenizer(_ configuration: ServerConfiguration.Config) -> Bool {
+        guard configuration.modelSource == .local else { return false }
+        let folder = PathText.expandingTilde(configuration.modelPath.trimmingCharacters(in: .whitespacesAndNewlines))
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue
+        else { return false }
+        func has(_ name: String) -> Bool {
+            FileManager.default.fileExists(atPath: (folder as NSString).appendingPathComponent(name))
+        }
+        return has("tiktoken.model") && !has("tokenizer.json") && !has("tokenizer-compat/tokenizer.json")
+    }
+
+    private static func splashMissing(_ configuration: ServerConfiguration.Config) -> String {
+        "splash not found or not executable at \(PathText.expandingTilde(configuration.splashPath))"
     }
 
     private func failLaunch(_ message: String) -> HealthEndpoints? {

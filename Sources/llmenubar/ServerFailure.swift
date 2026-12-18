@@ -4,10 +4,13 @@
 import Foundation
 
 /// Why a launch was attempted. This decides how a failure reaches the user:
-/// a manual start gets a modal alert, an internal relaunch gets a notification.
-/// The app never starts the server on its own, so there is no background case.
+/// a manual start gets a modal alert; a start when the app opens and an
+/// internal relaunch get a notification, since the app may have opened at
+/// login or in the background.
 enum ServerLaunchSource: Equatable {
     case manual
+    /// The start-at-launch preference, when the app finishes launching.
+    case atLaunch
     case restart
 }
 
@@ -103,6 +106,8 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         // What only one pane sets is named first, so a message that also says
         // "model" in passing still opens the pane that can fix it.
         if lowercased.contains("socket") { return .server }
+        if lowercased.contains("api key") { return .api }
+        if lowercased.contains("log's volume") || lowercased.contains("server log") { return .diagnostics }
         if lowercased.contains("--lora") || lowercased.contains("lora adapter") || lowercased.contains("peft") {
             return .model
         }

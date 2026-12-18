@@ -421,6 +421,431 @@ final class ServerManagerTests: XCTestCase {
         XCTAssertTrue(harness.notifications.entries.isEmpty)
     }
 
+    func testAFailedStartAtLaunchWaitsThenIsNotifiedNotAlerted() throws {
+        let harness = try Harness(
+            autoRestart: nil,
+            ignoresSigterm: false,
+            forceKillGrace: 0.5,
+            portWaitTimeout: 0.5,
+            stabilityWindow: 300
+        )
+        defer { harness.shutDown() }
+        try FileManager.default.removeItem(at: harness.directory.appendingPathComponent("splash"))
+        var failures: [ServerLaunchFailure] = []
+        harness.manager.onLaunchFailure = { failures.append($0) }
+
+        let began = Date()
+        harness.manager.startAtLaunch(timeout: 1)
+        XCTAssertEqual(harness.manager.status, .starting)
+        waitFor({ if case .error = $0 { return true }; return false }, on: harness.manager)
+
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 1)
+        XCTAssertEqual(failures.map(\.source), [.atLaunch])
+        XCTAssertEqual(harness.notifications.entries.map(\.title), ["The engine could not start"])
+        XCTAssertEqual(harness.launchCount(), 0)
+    }
+
+    func testAStartAtLaunchGoesOnceItsFileAppears() throws {
+        let harness = try Harness(
+            autoRestart: nil,
+            ignoresSigterm: false,
+            forceKillGrace: 0.5,
+            portWaitTimeout: 0.5,
+            stabilityWindow: 300
+        )
+        defer { harness.shutDown() }
+        let splash = harness.directory.appendingPathComponent("splash")
+        let aside = harness.directory.appendingPathComponent("splash-aside")
+        try FileManager.default.moveItem(at: splash, to: aside)
+        harness.stub.statusCode = 200
+
+        harness.manager.startAtLaunch(timeout: 30)
+        spin(timeout: 0.7) { false }
+        XCTAssertEqual(harness.manager.status, .starting)
+        XCTAssertEqual(harness.launchCount(), 0)
+        try FileManager.default.moveItem(at: aside, to: splash)
+        waitFor(isRunning, on: harness.manager, timeout: 5)
+
+        XCTAssertTrue(isRunning(harness.manager.status))
+        XCTAssertEqual(harness.launchCount(), 1)
+        XCTAssertTrue(harness.notifications.entries.isEmpty)
+    }
+
+    func testStoppingAStartAtLaunchThatWaitsEndsTheWait() throws {
+        let harness = try Harness(
+            autoRestart: nil,
+            ignoresSigterm: false,
+            forceKillGrace: 0.5,
+            portWaitTimeout: 0.5,
+            stabilityWindow: 300
+        )
+        defer { harness.shutDown() }
+        try FileManager.default.removeItem(at: harness.directory.appendingPathComponent("splash"))
+        var failures: [ServerLaunchFailure] = []
+        harness.manager.onLaunchFailure = { failures.append($0) }
+
+        harness.manager.startAtLaunch(timeout: 1)
+        harness.manager.stop()
+        XCTAssertEqual(harness.manager.status, .stopped)
+        spin(timeout: 1.6) { false }
+
+        XCTAssertEqual(harness.manager.status, .stopped)
+        XCTAssertTrue(failures.isEmpty)
+        XCTAssertTrue(harness.notifications.entries.isEmpty)
+    }
+
+    /// A local model is prepared in Splash's data folder, with the family's
+    /// draft from the model cache unless a draft folder is named, whether or not
+    /// the start is offline; an installed Hugging Face model needs no cache
+    /// offline, which `HF_HUB_OFFLINE` asks for as `--offline` does.
+    func testALocalModelAndTheEnvironmentsOfflineSettingAreChecked() throws {
+        let gone = "/Volumes/llmenubar-no-such-volume"
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmenubar-local-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = directory.appendingPathComponent("m.gguf")
+        try Data("GGUF".utf8).write(to: model)
+        let draftFolder = directory.appendingPathComponent("draft")
+        try FileManager.default.createDirectory(at: draftFolder, withIntermediateDirectories: true)
+
+        var local = ServerConfiguration.Config()
+        local.splashPath = "/bin/sh"
+        local.modelSource = .local
+        local.modelPath = model.path
+        local.languageOnly = true
+        local.logPath = directory.appendingPathComponent("log").path
+        local.environment = "HF_HUB_CACHE=\(gone)/hub"
+        XCTAssertEqual(ProcessManager.missingFile(for: local, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted",
+                       "no draft folder: the family's draft comes from the cache")
+        var named = local
+        named.draftModel = draftFolder.path
+        XCTAssertNil(ProcessManager.missingFile(for: named, processEnvironment: [:]),
+                     "a draft folder leaves the cache unread")
+        var offlineLocal = local
+        offlineLocal.offline = true
+        XCTAssertEqual(ProcessManager.missingFile(for: offlineLocal, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted",
+                       "offline does not excuse a local model's draft")
+
+        // A folder with a tiktoken tokenizer alone is served with its release's
+        // tokenizer files, from the cache, whatever draft is named.
+        let mlx = directory.appendingPathComponent("mlx")
+        try FileManager.default.createDirectory(at: mlx, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: mlx.appendingPathComponent("config.json"))
+        try Data("x".utf8).write(to: mlx.appendingPathComponent("tiktoken.model"))
+        try Data("x".utf8).write(to: mlx.appendingPathComponent("model.safetensors"))
+        var tiktoken = named
+        tiktoken.modelPath = mlx.path
+        XCTAssertEqual(ProcessManager.missingFile(for: tiktoken, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted",
+                       "the tokenizer comes from the cache")
+        try Data("{}".utf8).write(to: mlx.appendingPathComponent("tokenizer.json"))
+        XCTAssertNil(ProcessManager.missingFile(for: tiktoken, processEnvironment: [:]),
+                     "a tokenizer.json of its own leaves the cache unread")
+
+        var data = named
+        data.environment = "SPLASH_DATA_DIR=\(gone)/splash"
+        XCTAssertEqual(ProcessManager.missingFile(for: data, processEnvironment: [:]),
+                       "the Splash data folder's volume \(gone) is not mounted",
+                       "a local model is prepared in the data folder too")
+
+        var hub = ServerConfiguration.Config()
+        hub.splashPath = "/bin/sh"
+        hub.modelSource = .huggingFace
+        hub.huggingFaceModel = "owner/repo:Q4"
+        hub.logPath = directory.appendingPathComponent("log").path
+        hub.environment = "HF_HUB_CACHE=\(gone)/hub"
+        XCTAssertEqual(ProcessManager.missingFile(for: hub, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted")
+        for value in ["1", "on", "YES", "True"] {
+            var offline = hub
+            offline.environment += "\nHF_HUB_OFFLINE=\(value)"
+            XCTAssertTrue(offline.startsOffline(process: [:]), value)
+            XCTAssertNil(ProcessManager.missingFile(for: offline, processEnvironment: [:]), value)
+            XCTAssertEqual(ProcessManager.awaitedFile(for: offline, processEnvironment: [:]),
+                           "the model cache's volume \(gone) is not mounted", value)
+        }
+        var inherited = hub
+        inherited.environment = "HF_HUB_CACHE=\(gone)/hub"
+        XCTAssertNil(ProcessManager.missingFile(for: inherited, processEnvironment: ["HF_HUB_OFFLINE": "1"]),
+                     "the variable the app inherited counts too")
+        var off = hub
+        off.environment += "\nHF_HUB_OFFLINE=0"
+        XCTAssertFalse(off.startsOffline(process: ["HF_HUB_OFFLINE": "1"]), "the environment setting wins")
+        XCTAssertEqual(ProcessManager.missingFile(for: off, processEnvironment: ["HF_HUB_OFFLINE": "1"]),
+                       "the model cache's volume \(gone) is not mounted")
+    }
+
+    func testTheLaunchChecksTheVolumesAndFoldersItNeeds() throws {
+        let gone = "/Volumes/llmenubar-no-such-volume"
+        var config = ServerConfiguration.Config()
+        config.splashPath = "/bin/sh"
+        config.modelSource = .huggingFace
+        config.huggingFaceModel = "owner/repo:Q4"
+        config.logPath = NSTemporaryDirectory() + "llmenubar-test.log"
+        config.modelCacheDirectory = NSTemporaryDirectory()
+        XCTAssertNil(ProcessManager.missingFile(for: config, processEnvironment: [:]))
+
+        var cache = config
+        cache.modelCacheDirectory = gone + "/hub"
+        XCTAssertEqual(ProcessManager.missingFile(for: cache, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted")
+
+        var environmentCache = config
+        environmentCache.modelCacheDirectory = ""
+        environmentCache.environment = "HF_HUB_CACHE=\(gone)/hub"
+        XCTAssertEqual(ProcessManager.missingFile(for: environmentCache, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted")
+
+        let model = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llmenubar-local-\(UUID().uuidString).gguf")
+        try Data("GGUF".utf8).write(to: model)
+        defer { try? FileManager.default.removeItem(at: model) }
+        var localWithHubAdapter = cache
+        localWithHubAdapter.modelSource = .local
+        localWithHubAdapter.modelPath = model.path
+        localWithHubAdapter.languageOnly = true
+        localWithHubAdapter.loopAdapterPath = "owner/adapters:folder"
+        XCTAssertNil(ProcessManager.missingFile(for: localWithHubAdapter, processEnvironment: [:]),
+                     "a local model's launch does not use the model cache setting")
+
+        var offline = cache
+        offline.offline = true
+        XCTAssertNil(ProcessManager.preflightFailure(for: offline, processEnvironment: [:]),
+                     "working offline, an installed model starts without the cache")
+        XCTAssertEqual(ProcessManager.awaitedFile(for: offline, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted")
+        var offlineFromEnvironment = environmentCache
+        offlineFromEnvironment.offline = true
+        XCTAssertNil(ProcessManager.preflightFailure(for: offlineFromEnvironment, processEnvironment: [:]))
+        var online = cache
+        online.offline = false
+        XCTAssertEqual(ProcessManager.preflightFailure(for: online, processEnvironment: [:]),
+                       "the model cache's volume \(gone) is not mounted")
+
+        var dataDirectory = config
+        dataDirectory.environment = "SPLASH_DATA_DIR=\(gone)/splash"
+        XCTAssertEqual(ProcessManager.missingFile(for: dataDirectory, processEnvironment: [:]),
+                       "the Splash data folder's volume \(gone) is not mounted")
+        XCTAssertEqual(
+            ProcessManager.missingFile(for: config, processEnvironment: ["SPLASH_DATA_DIR": gone + "/splash"]),
+            "the Splash data folder's volume \(gone) is not mounted"
+        )
+
+        var socket = config
+        socket.host = "unix:\(gone)/splash.sock"
+        XCTAssertEqual(ProcessManager.missingFile(for: socket, processEnvironment: [:]),
+                       "The folder for the socket does not exist: \(gone).")
+        var relativeSocket = config
+        relativeSocket.host = "unix:relative.sock"
+        XCTAssertNil(ProcessManager.missingFile(for: relativeSocket, processEnvironment: [:]),
+                     "a relative socket is not waited for")
+        XCTAssertNotNil(ProcessManager.preflightFailure(for: relativeSocket, processEnvironment: [:]),
+                        "validation refuses it")
+
+        var ssdCache = config
+        ssdCache.persistentCache = true
+        ssdCache.cacheDirectory = gone + "/ssd"
+        XCTAssertEqual(ProcessManager.missingFile(for: ssdCache, processEnvironment: [:]),
+                       "the SSD cache folder's volume \(gone) is not mounted")
+
+        var draft = config
+        draft.draftModel = gone + "/draft"
+        XCTAssertEqual(ProcessManager.missingFile(for: draft, processEnvironment: [:]),
+                       "draft model folder not found at \(gone)/draft")
+
+        var log = config
+        log.logPath = gone + "/engine.log"
+        XCTAssertEqual(ProcessManager.missingFile(for: log, processEnvironment: [:]),
+                       "the log's volume \(gone) is not mounted")
+    }
+
+    func testAnUnreadableAPIKeyStopsEveryStart() throws {
+        let suiteName = "llmenubar-manager-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let secrets = MemorySecretStore()
+        let first = ServerConfiguration(defaults: defaults, secrets: secrets)
+        var config = ServerConfiguration.Config()
+        // Missing, so a wait would follow if the key did not stop it first.
+        config.splashPath = "/nonexistent/llmenubar-splash"
+        config.huggingFaceModel = "owner/repo:Q4"
+        config.host = "0.0.0.0"
+        config.apiKey = "secret-key"
+        first.replace(with: config)
+        XCTAssertNil(first.save())
+
+        let neverKeyedSuite = "llmenubar-manager-tests-\(UUID().uuidString)"
+        let neverKeyedDefaults = try XCTUnwrap(UserDefaults(suiteName: neverKeyedSuite))
+        defer { UserDefaults.standard.removePersistentDomain(forName: neverKeyedSuite) }
+        let neverKeyed = ServerConfiguration(defaults: neverKeyedDefaults, secrets: MemorySecretStore())
+        var keyless = config
+        keyless.apiKey = ""
+        neverKeyed.replace(with: keyless)
+        XCTAssertNil(neverKeyed.save())
+        XCTAssertFalse(ServerConfiguration(defaults: neverKeyedDefaults, secrets: MemorySecretStore()).apiKeyIsUnreadable,
+                       "a key never set is not unreadable")
+
+        secrets.failure = SecretStoreError(status: -25_293)
+        let refused = ServerConfiguration(defaults: defaults, secrets: secrets)
+        XCTAssertTrue(refused.apiKeyIsUnreadable)
+        var titles: [String] = []
+        let manager = ServerManager(config: refused, notificationSink: { title, _ in titles.append(title) })
+        var failures: [ServerLaunchFailure] = []
+        manager.onLaunchFailure = { failures.append($0) }
+
+        manager.startAtLaunch(timeout: 30)
+        XCTAssertEqual(manager.status, .error(ServerManager.unreadableAPIKeyMessage))
+        XCTAssertEqual(failures.map(\.source), [.atLaunch])
+        XCTAssertEqual(titles, ["The engine could not start"])
+
+        manager.start()
+        XCTAssertEqual(failures.map(\.source), [.atLaunch, .manual])
+        XCTAssertFalse(manager.status.holdsServerProcess)
+    }
+
+    func testAnAPIKeyTheKeychainDidNotSaveStopsTheNextStart() throws {
+        let suiteName = "llmenubar-manager-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let secrets = MemorySecretStore()
+        let first = ServerConfiguration(defaults: defaults, secrets: secrets)
+        first.setStartsServerAtLaunch(true)
+        var config = ServerConfiguration.Config()
+        config.splashPath = "/bin/sh"
+        config.huggingFaceModel = "owner/repo:Q4"
+        config.host = "0.0.0.0"
+        config.apiKey = "secret-key"
+        first.replace(with: config)
+        secrets.failure = SecretStoreError(status: -25_293)
+        XCTAssertNotNil(first.save(), "the write failure is reported")
+
+        secrets.failure = nil
+        let reloaded = ServerConfiguration(defaults: defaults, secrets: secrets)
+        XCTAssertTrue(reloaded.startsServerAtLaunch)
+        XCTAssertEqual(reloaded.snapshot().apiKey, "")
+        XCTAssertTrue(reloaded.apiKeyIsUnreadable)
+
+        // Only entering a key lifts the block.
+        var cleared = reloaded.snapshot()
+        cleared.apiKey = ""
+        reloaded.replace(with: cleared)
+        XCTAssertNil(reloaded.save())
+        XCTAssertTrue(ServerConfiguration(defaults: defaults, secrets: secrets).apiKeyIsUnreadable,
+                      "an Apply that leaves the field empty keeps the block, as for a refused read")
+        var entered = reloaded.snapshot()
+        entered.apiKey = "new-key"
+        reloaded.replace(with: entered)
+        XCTAssertNil(reloaded.save())
+        XCTAssertFalse(ServerConfiguration(defaults: defaults, secrets: secrets).apiKeyIsUnreadable)
+    }
+
+    func testAReplacementKeyTheKeychainDidNotSaveDoesNotBringBackTheOldOne() throws {
+        let suiteName = "llmenubar-manager-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let secrets = MemorySecretStore()
+        let first = ServerConfiguration(defaults: defaults, secrets: secrets)
+        first.setStartsServerAtLaunch(true)
+        var config = ServerConfiguration.Config()
+        config.splashPath = "/bin/sh"
+        config.huggingFaceModel = "owner/repo:Q4"
+        config.host = "127.0.0.1"
+        config.apiKey = "old-key"
+        first.replace(with: config)
+        XCTAssertNil(first.save())
+
+        config.host = "0.0.0.0"
+        config.apiKey = "new-key"
+        first.replace(with: config)
+        secrets.failure = SecretStoreError(status: -25_293)
+        XCTAssertNotNil(first.save())
+        XCTAssertEqual(first.snapshot().apiKey, "new-key", "this run keeps the key it was given")
+
+        secrets.failure = nil
+        let reloaded = ServerConfiguration(defaults: defaults, secrets: secrets)
+        XCTAssertEqual(reloaded.snapshot().host, "0.0.0.0")
+        XCTAssertEqual(reloaded.snapshot().apiKey, "", "the replaced key is not loaded")
+        XCTAssertTrue(reloaded.apiKeyIsUnreadable)
+        let manager = ServerManager(config: reloaded, notificationSink: { _, _ in })
+        manager.startAtLaunch(timeout: 0)
+        XCTAssertEqual(manager.status, .error(ServerManager.unreadableAPIKeyMessage))
+
+        var entered = reloaded.snapshot()
+        entered.apiKey = "newer-key"
+        reloaded.replace(with: entered)
+        XCTAssertNil(reloaded.save())
+        let fixed = ServerConfiguration(defaults: defaults, secrets: secrets)
+        XCTAssertFalse(fixed.apiKeyIsUnreadable)
+        XCTAssertEqual(fixed.snapshot().apiKey, "newer-key")
+    }
+
+    func testAKeychainFailureOnASaveThatLeavesTheKeyAloneBlocksNothing() throws {
+        for key in ["kept-key", ""] {
+            let suiteName = "llmenubar-manager-tests-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+            defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+            let secrets = MemorySecretStore()
+            let first = ServerConfiguration(defaults: defaults, secrets: secrets)
+            var config = ServerConfiguration.Config()
+            config.splashPath = "/bin/sh"
+            config.huggingFaceModel = "owner/repo:Q4"
+            config.host = "0.0.0.0"
+            config.apiKey = key
+            first.replace(with: config)
+            XCTAssertNil(first.save())
+
+            let reopened = ServerConfiguration(defaults: defaults, secrets: secrets)
+            var resized = reopened.snapshot()
+            resized.logMaxSizeMB = 20
+            reopened.replace(with: resized)
+            secrets.failure = SecretStoreError(status: -25_293)
+            XCTAssertNotNil(reopened.save())
+            secrets.failure = nil
+
+            let reloaded = ServerConfiguration(defaults: defaults, secrets: secrets)
+            XCTAssertFalse(reloaded.apiKeyIsUnreadable, "key \(key.isEmpty ? "none" : key)")
+            XCTAssertEqual(reloaded.snapshot().apiKey, key)
+            XCTAssertNil(reloaded.save())
+            XCTAssertFalse(ServerConfiguration(defaults: defaults, secrets: secrets).apiKeyIsUnreadable)
+        }
+    }
+
+    func testAFailedManualStartIsAlertedNotNotified() throws {
+        let harness = try Harness(
+            autoRestart: nil,
+            ignoresSigterm: false,
+            forceKillGrace: 0.5,
+            portWaitTimeout: 0.5,
+            stabilityWindow: 300
+        )
+        defer { harness.shutDown() }
+        try FileManager.default.removeItem(at: harness.directory.appendingPathComponent("splash"))
+        var failures: [ServerLaunchFailure] = []
+        harness.manager.onLaunchFailure = { failures.append($0) }
+
+        harness.manager.start()
+        waitFor({ if case .error = $0 { return true }; return false }, on: harness.manager)
+
+        XCTAssertEqual(failures.map(\.source), [.manual])
+        XCTAssertTrue(harness.notifications.entries.isEmpty)
+    }
+
+    func testTheStartAtLaunchPreferencePersists() throws {
+        let suiteName = "llmenubar-manager-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let manager = ServerManager(config: ServerConfiguration(defaults: defaults))
+        XCTAssertFalse(manager.startsServerAtLaunch)
+
+        manager.setStartsServerAtLaunch(true)
+
+        XCTAssertTrue(manager.startsServerAtLaunch)
+        XCTAssertTrue(ServerConfiguration(defaults: defaults).startsServerAtLaunch)
+    }
+
     func testAutoRestartOffReportsAndNeverRelaunches() throws {
         let harness = try Harness(
             autoRestart: false,

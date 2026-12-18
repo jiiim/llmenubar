@@ -211,6 +211,13 @@ struct SettingsView: View {
         )
     }
 
+    var startAtLaunchBinding: Binding<Bool> {
+        Binding(
+            get: { server.startsServerAtLaunch },
+            set: { server.setStartsServerAtLaunch($0) }
+        )
+    }
+
     var performanceDisplayBinding: Binding<Bool> {
         Binding(
             get: { server.showsPerformanceInMenuBar },

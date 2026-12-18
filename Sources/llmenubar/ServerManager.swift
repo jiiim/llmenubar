@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright James Martin
 // SPDX-License-Identifier: MIT
 
+import AppKit
 import Combine
 import Foundation
 
@@ -82,6 +83,7 @@ final class ServerManager: ObservableObject {
     @Published private(set) var keepsAwakeWhileRunning: Bool
     @Published private(set) var confirmQuitWhileServerActive: Bool
     @Published private(set) var autoRestartServer: Bool
+    @Published private(set) var startsServerAtLaunch: Bool
     @Published private(set) var recentSelections: RecentSelections
     @Published private(set) var keepAwakeState: KeepAwakeState = .off
 
@@ -123,6 +125,7 @@ final class ServerManager: ObservableObject {
         keepsAwakeWhileRunning = config.keepsAwakeWhileRunning
         confirmQuitWhileServerActive = config.confirmQuitWhileServerActive
         autoRestartServer = config.autoRestartServer
+        startsServerAtLaunch = config.startsServerAtLaunch
         recentSelections = config.recentSelections
         startupProgress.onChange = { [weak self] in self?.startupPhase = $0 }
         presentation.onPerformance = { [weak self] in self?.performance = $0 }
@@ -132,6 +135,8 @@ final class ServerManager: ObservableObject {
         power.onChange = { [weak self] in self?.keepAwakeState = $0 }
         refreshKeepAwake()
     }
+
+    isolated deinit { endFileWait() }
 
     /// Establish the callback graph so each component reports back to us.
     private func wireCallbacks() {
@@ -219,6 +224,12 @@ final class ServerManager: ObservableObject {
     private func execute(_ effect: ServerLifecycle.Effect) {
         switch effect {
         case .launch(let id):
+            // Never serve without the key the user set: the server may be
+            // reachable from other machines.
+            if config.apiKeyIsUnreadable {
+                send(.launchFailed(id, Self.unreadableAPIKeyMessage))
+                return
+            }
             let snapshot = config.snapshot()
             runConfiguration = snapshot
             startupProgress.stop()
@@ -252,6 +263,8 @@ final class ServerManager: ObservableObject {
             case nil:
                 break
             }
+        case .awaitFiles(let id):
+            awaitFiles(id)
         case .terminate:
             processManager.terminate()
         case .waitForPort(let id):
@@ -259,6 +272,7 @@ final class ServerManager: ObservableObject {
             let snapshot = config.snapshot()
             processManager.startWhenPortAvailable(host: snapshot.host, port: snapshot.port)
         case .stopMonitoring:
+            endFileWait()
             startupProgress.stop()
             healthChecker.stop()
             processManager.cancelPortWait()
@@ -323,6 +337,14 @@ final class ServerManager: ObservableObject {
         guard requested != autoRestartServer else { return }
         config.setAutoRestartServer(requested)
         autoRestartServer = requested
+    }
+
+    /// Apply the start-at-launch preference immediately, on the same terms.
+    /// It is read once, when the app finishes launching.
+    func setStartsServerAtLaunch(_ requested: Bool) {
+        guard requested != startsServerAtLaunch else { return }
+        config.setStartsServerAtLaunch(requested)
+        startsServerAtLaunch = requested
     }
 
     /// Forget one row's history in Settings' recent menus. Takes effect at
@@ -392,6 +414,65 @@ final class ServerManager: ObservableObject {
     func start() {
         start(source: .manual)
     }
+
+    /// Start the Splash process as the app finishes launching, when the
+    /// start-at-launch preference is on. A failure is notified, not alerted.
+    /// When a file the start needs is missing, such as one on a drive that
+    /// has not mounted yet, it waits up to `timeout` for it, then tries
+    /// anyway, so the failure names what is still missing.
+    func startAtLaunch(timeout: TimeInterval) {
+        fileWaitTimeout = timeout
+        send(.prepare(UUID()))
+    }
+
+    private var fileWaitTimeout: TimeInterval = 0
+    /// The wait of a start at launch: its run, its deadline in system uptime
+    /// (a clock step after login cannot move it), the poll timer, and the
+    /// volume-mount observer. Nil while nothing waits.
+    private var fileWait: (id: UUID, deadline: TimeInterval, timer: Timer, observer: NSObjectProtocol)?
+
+    private func awaitFiles(_ id: UUID) {
+        endFileWait()
+        // A key that could not be loaded stops the launch whatever mounts, so
+        // it is reported at once.
+        guard fileWaitTimeout > 0, !config.apiKeyIsUnreadable,
+              ProcessManager.awaitedFile(for: config.snapshot()) != nil else {
+            send(.prepared(id))
+            return
+        }
+        let timer = Timer(timeInterval: Self.fileWaitInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkFileWait() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        let observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didMountNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkFileWait() }
+        }
+        fileWait = (id, ProcessInfo.processInfo.systemUptime + fileWaitTimeout, timer, observer)
+    }
+
+    private func checkFileWait() {
+        guard let wait = fileWait else { return }
+        guard ProcessManager.awaitedFile(for: config.snapshot()) == nil
+                || ProcessInfo.processInfo.systemUptime >= wait.deadline else { return }
+        endFileWait()
+        send(.prepared(wait.id))
+    }
+
+    private func endFileWait() {
+        guard let wait = fileWait else { return }
+        wait.timer.invalidate()
+        NSWorkspace.shared.notificationCenter.removeObserver(wait.observer)
+        fileWait = nil
+    }
+
+    static let unreadableAPIKeyMessage =
+        "The API key could not be loaded from the keychain, so the server was not started. Enter the API key again."
+
+    /// How often a start at launch looks for its files again; a mounted
+    /// volume is noticed sooner, through NSWorkspace.
+    static let fileWaitInterval: TimeInterval = 0.5
 
     private func start(source: ServerLaunchSource) { send(.start(UUID(), source)) }
 
@@ -469,6 +550,9 @@ final class ServerManager: ObservableObject {
         config.recordAppliedSelections(previous: previous)
         recentSelections = config.recentSelections
         refreshActiveModelInfo()
+        // A start at launch that waits reads the new configuration now, not
+        // at its next look.
+        checkFileWait()
         if shouldRestart {
             restart()
             return ApplyResult(kind: .appliedAndRestarting, warning: warning)
@@ -498,8 +582,9 @@ final class ServerManager: ObservableObject {
         let failure = ServerLaunchFailure(message: message, source: source)
         onLaunchFailure?(failure)
         // A manual start has the user's attention already; the app layer shows
-        // it a modal alert. Only an internal relaunch needs a notification.
-        guard source == .restart else { return }
+        // it a modal alert. A start at launch or an internal relaunch may come
+        // with no one watching, so it gets a notification.
+        guard source != .manual else { return }
         postNotification(
             title: failure.notificationTitle,
             body: failure.notificationBody,

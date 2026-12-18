@@ -83,6 +83,21 @@ final class ServerFailureTests: XCTestCase {
             ServerLaunchFailure(message: "splash not executable", source: .manual).settingsDestination,
             .general
         )
+        XCTAssertEqual(
+            ServerLaunchFailure(message: "the log's volume /Volumes/aa is not mounted", source: .atLaunch)
+                .settingsDestination,
+            .diagnostics
+        )
+        XCTAssertEqual(
+            ServerLaunchFailure(message: "Unable to open server log at /tmp/x.log", source: .manual)
+                .settingsDestination,
+            .diagnostics
+        )
+        XCTAssertEqual(
+            ServerLaunchFailure(message: ServerManager.unreadableAPIKeyMessage, source: .atLaunch)
+                .settingsDestination,
+            .api
+        )
     }
 
     func testFailureTitlesDistinguishStartAndRestart() {

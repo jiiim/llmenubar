@@ -209,10 +209,26 @@ extension ServerConfiguration.Config {
     /// model; for a local model, Splash uses its environment or Hugging Face's
     /// default cache.
     var effectiveModelCacheLocation: ModelCache.Location {
+        effectiveModelCacheLocation(process: ProcessInfo.processInfo.environment)
+    }
+
+    /// The same, with the environment the app inherited given explicitly.
+    func effectiveModelCacheLocation(process: [String: String]) -> ModelCache.Location {
         ModelCache.effectiveLocation(
             setting: modelSource == .huggingFace ? modelCacheDirectory : "",
-            environmentText: environment
+            environmentText: environment,
+            process: process
         )
+    }
+
+    /// Whether Splash starts offline: `--offline`, or `HF_HUB_OFFLINE` set to
+    /// 1, on, yes or true in its environment, as the launcher reads it. The
+    /// environment setting is merged over what the app inherited.
+    func startsOffline(process: [String: String]) -> Bool {
+        if offline { return true }
+        var variables = process
+        for assignment in EnvironmentText.parse(environment) { variables[assignment.name] = assignment.value }
+        return ["1", "ON", "YES", "TRUE"].contains(variables["HF_HUB_OFFLINE"]?.uppercased() ?? "")
     }
 
     /// Whether `field` currently names a Hugging Face download whose cached
@@ -254,7 +270,10 @@ extension ServerConfiguration.Config {
 
     /// Every field the draft gets wrong, with the message for each. Empty means
     /// the draft can be applied and launched.
-    func validationErrors(derived: SplashDerivedState = .uninspected) -> [Field: String] {
+    func validationErrors(
+        derived: SplashDerivedState = .uninspected,
+        process: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [Field: String] {
         var errors: [Field: String] = [:]
         func fail(_ field: Field, _ message: String) {
             if errors[field] == nil { errors[field] = message }
@@ -447,7 +466,11 @@ extension ServerConfiguration.Config {
             if !PathText.isAbsolute(modelCacheDirectory) {
                 fail(.modelCacheDirectory, "Choose the folder with the Choose button.")
             } else if ModelCache.freeBytes(at: path) == nil {
-                fail(.modelCacheDirectory, "That folder's disk is not connected.")
+                // Working offline, an installed model starts without the
+                // cache; one that needs it is named by the offline check.
+                if !startsOffline(process: process) {
+                    fail(.modelCacheDirectory, "That folder's disk is not connected.")
+                }
             } else if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) {
                 if !isDirectory.boolValue {
                     fail(.modelCacheDirectory, "Choose a folder, not a file.")
@@ -563,8 +586,11 @@ extension ServerConfiguration.Config {
 
     /// The first error in the order a launch would meet it, for the message a
     /// refused start shows.
-    func firstValidationError(derived: SplashDerivedState = .uninspected) -> String? {
-        let errors = validationErrors(derived: derived)
+    func firstValidationError(
+        derived: SplashDerivedState = .uninspected,
+        process: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        let errors = validationErrors(derived: derived, process: process)
         return Field.allCases.lazy.compactMap { errors[$0] }.first
     }
 

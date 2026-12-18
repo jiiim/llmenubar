@@ -9,6 +9,9 @@ struct ServerLifecycle {
     enum Next { case stop, restart, quit, failure(String) }
     enum Phase {
         case stopped, failed(String)
+        /// A start when the app opens, waiting for the files it needs, such as
+        /// those on a drive not mounted yet. Displays Starting.
+        case preparing(UUID)
         case starting(UUID, ServerLaunchSource, Int32?)
         case running(UUID, Int32)
         case stopping(UUID, Next)
@@ -16,12 +19,16 @@ struct ServerLifecycle {
     }
     enum Event {
         case start(UUID, ServerLaunchSource), stop, restart(UUID), quit
+        /// A start when the app opens that waits for its files first, and
+        /// the end of that wait: the files are there, or its time ran out.
+        case prepare(UUID), prepared(UUID)
         case launched(UUID, Int32), launchFailed(UUID, String)
         case ready(UUID), unhealthy(UUID, String), exited(UUID, Bool, String)
         case portAvailable(UUID, UUID), stable(UUID)
     }
     enum Effect {
         case launch(UUID), terminate(UUID), waitForPort(UUID), poll(UUID)
+        case awaitFiles(UUID)
         case stopMonitoring, armStability(UUID), completeQuit
         case launchFailure(String, ServerLaunchSource)
         case notification(String, String)
@@ -34,7 +41,8 @@ struct ServerLifecycle {
 
     var runID: UUID? {
         switch phase {
-        case .starting(let id, _, _), .running(let id, _), .stopping(let id, _), .waiting(let id): return id
+        case .preparing(let id), .starting(let id, _, _), .running(let id, _), .stopping(let id, _), .waiting(let id):
+            return id
         case .stopped, .failed: return nil
         }
     }
@@ -42,7 +50,8 @@ struct ServerLifecycle {
         switch phase {
         case .stopped: return .stopped
         case .failed(let message): return .error(message)
-        case .starting(_, let source, _): return source == .manual ? .starting : .restarting
+        case .preparing: return .starting
+        case .starting(_, let source, _): return source == .restart ? .restarting : .starting
         case .running(_, let pid): return .running(pid: pid)
         case .waiting: return .restarting
         case .stopping(_, let next):
@@ -57,11 +66,24 @@ struct ServerLifecycle {
             guard !quitting else { return [] }
             switch phase {
             case .stopped, .failed:
-                if source == .manual { restartAttempted = false }
+                if source != .restart { restartAttempted = false }
                 phase = .starting(id, source, nil)
                 return [.launch(id)]
             default: return []
             }
+        case .prepare(let id):
+            guard !quitting else { return [] }
+            switch phase {
+            case .stopped, .failed:
+                restartAttempted = false
+                phase = .preparing(id)
+                return [.awaitFiles(id)]
+            default: return []
+            }
+        case .prepared(let id):
+            guard case .preparing(id) = phase else { return [] }
+            phase = .starting(id, .atLaunch, nil)
+            return [.launch(id)]
         case .restart(let id):
             guard !quitting else { return [] }
             switch phase {

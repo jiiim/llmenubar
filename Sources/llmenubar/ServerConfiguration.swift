@@ -22,10 +22,15 @@ final class ServerConfiguration {
     /// at save while the draft holds nothing for them, so a refused prompt
     /// cannot wipe a stored value.
     private var unreadableSecrets: Set<Secret> = []
+    /// The API key the keychain is known to hold: read at load or written
+    /// since. Empty when it holds none or is not known to hold one. A save
+    /// that writes this same key again changes nothing it could lose.
+    private var storedAPIKey = ""
     private(set) var showsPerformanceInMenuBar: Bool
     private(set) var keepsAwakeWhileRunning: Bool
     private(set) var confirmQuitWhileServerActive: Bool
     private(set) var autoRestartServer: Bool
+    private(set) var startsServerAtLaunch: Bool
     private(set) var recentSelections: RecentSelections
     /// The projector and draft each model family was last applied with.
     private(set) var familyMemory = ModelFamilyMemory()
@@ -55,6 +60,7 @@ final class ServerConfiguration {
         } else {
             autoRestartServer = defaults.bool(forKey: Self.autoRestartKey)
         }
+        startsServerAtLaunch = defaults.bool(forKey: Self.startAtLaunchKey)
         if let data = defaults.data(forKey: Self.recentSelectionsKey),
            let recents = try? JSONDecoder().decode(RecentSelections.self, from: data) {
             recentSelections = recents
@@ -311,6 +317,13 @@ final class ServerConfiguration {
     private static let keepAwakeKey = "llmenubar.keepAwakeWhileServerRuns"
     private static let confirmQuitKey = "llmenubar.confirmQuitWhileServerActive"
     private static let autoRestartKey = "llmenubar.autoRestartServer"
+    private static let startAtLaunchKey = "llmenubar.startServerAtLaunch"
+    /// Whether an API key was set, kept outside the keychain, so a key the
+    /// keychain lost is told from one never set.
+    private static let apiKeyExpectedKey = "llmenubar.apiKeyExpected"
+    /// Set from before an API key's keychain write until it succeeds, so a
+    /// failed write is not undone at the next load by the key it replaced.
+    private static let apiKeyWritePendingKey = "llmenubar.apiKeyWritePending"
     private static let recentSelectionsKey = "llmenubar.recentSelections"
     private static let familyMemoryKey = "llmenubar.modelFamilyMemory"
 
@@ -377,11 +390,29 @@ final class ServerConfiguration {
         values.apiKey = ""
         values.huggingFaceToken = ""
         unreadableSecrets = []
+        storedAPIKey = ""
         for secret in Secret.allCases {
             do {
                 let value = try secrets.read(secret)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 switch secret {
-                case .apiKey: values.apiKey = value
+                case .apiKey:
+                    values.apiKey = value
+                    if defaults.bool(forKey: Self.apiKeyWritePendingKey) {
+                        // The last key set never reached the keychain, so
+                        // what it holds, if anything, is an older key.
+                        values.apiKey = ""
+                        unreadableSecrets.insert(secret)
+                        os_log(.error, log: log, "the API key set in Settings was not saved to the keychain")
+                    } else if !value.isEmpty {
+                        storedAPIKey = value
+                        defaults.set(true, forKey: Self.apiKeyExpectedKey)
+                    } else if defaults.bool(forKey: Self.apiKeyExpectedKey) {
+                        // A key was set, but the keychain has none: its write
+                        // failed, or the item was removed. Treated as
+                        // unreadable, so no launch serves without it.
+                        unreadableSecrets.insert(secret)
+                        os_log(.error, log: log, "the API key set in Settings is not in the keychain")
+                    }
                 case .huggingFaceToken: values.huggingFaceToken = value
                 }
             } catch {
@@ -417,9 +448,22 @@ final class ServerConfiguration {
             case .huggingFaceToken: value = values.huggingFaceToken; name = "The Hugging Face token"
             }
             if value.isEmpty, unreadableSecrets.contains(secret) { continue }
+            // Recorded before the write: a key the keychain refuses is still
+            // expected at the next load, so its absence then stops a launch.
+            // So is a change of key that does not finish: the keychain then
+            // holds the key this one replaces, which must not be served. A
+            // save that leaves the key as it was records nothing.
+            let changesAPIKey = secret == .apiKey && value != storedAPIKey
+            if secret == .apiKey, !value.isEmpty { defaults.set(true, forKey: Self.apiKeyExpectedKey) }
+            if changesAPIKey { defaults.set(true, forKey: Self.apiKeyWritePendingKey) }
             do {
                 try secrets.write(value, for: secret)
                 unreadableSecrets.remove(secret)
+                if secret == .apiKey {
+                    storedAPIKey = value
+                    defaults.set(false, forKey: Self.apiKeyWritePendingKey)
+                    if value.isEmpty { defaults.set(false, forKey: Self.apiKeyExpectedKey) }
+                }
             } catch {
                 os_log(.error, log: log, "writing %{public}s failed: %{public}@",
                        secret.rawValue, error.localizedDescription)
@@ -465,6 +509,11 @@ final class ServerConfiguration {
         return LoginItemUpdate(isEnabled: values.launchAtLogin, warning: warning)
     }
 
+    /// The API key set in Settings could not be loaded: the keychain refused
+    /// it, has none, or holds an older key because the last write failed. A
+    /// launch then would serve without the key, or with the one it replaced.
+    var apiKeyIsUnreadable: Bool { unreadableSecrets.contains(.apiKey) }
+
     /// Persist this app-only display preference immediately. It does not alter
     /// Splash's command line and must not enter the Apply & Restart path.
     func setShowsPerformanceInMenuBar(_ requested: Bool) {
@@ -489,6 +538,12 @@ final class ServerConfiguration {
     func setAutoRestartServer(_ requested: Bool) {
         autoRestartServer = requested
         defaults.set(requested, forKey: Self.autoRestartKey)
+    }
+
+    /// Persist the start-at-launch preference immediately, on the same terms.
+    func setStartsServerAtLaunch(_ requested: Bool) {
+        startsServerAtLaunch = requested
+        defaults.set(requested, forKey: Self.startAtLaunchKey)
     }
 
     // MARK: Recent selections
@@ -517,12 +572,7 @@ final class ServerConfiguration {
         let resolved = PathText.expandingTilde(path)
         if FileManager.default.fileExists(atPath: resolved) { return .available }
         // A path under /Volumes whose volume is not mounted may come back.
-        let components = (resolved as NSString).pathComponents
-        if components.count > 2, components[1] == "Volumes" {
-            let volume = "/Volumes/" + components[2]
-            if !FileManager.default.fileExists(atPath: volume) { return .unavailable }
-        }
-        return .missing
+        return PathText.unmountedVolume(of: resolved) != nil ? .unavailable : .missing
     }
 
     /// Remember the paths an Apply changed, for the rows' recent menus. Like

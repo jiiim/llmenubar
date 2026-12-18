@@ -8,9 +8,15 @@ midway through the current effect batch.
 
 Initial launching and readiness waiting are represented by `starting` with an
 optional PID. Both display Starting; replacement attempts display Restarting.
+A start when the app opens first waits in `preparing` for the files it needs,
+such as those on a drive not mounted yet: 30 seconds when opened as a login
+item, 10 otherwise. It also displays Starting. When the files are there or the
+time is up, it launches; a file still missing then fails the launch, which is
+notified.
 Stopping stores its next action in the phase rather than in independent flags.
 The automatic restart allowance is retained across replacement attempts and
-reset by a manual start or the current healthy run's stability event.
+reset by a manual start, a start when the app opens, or the current healthy
+run's stability event.
 
 ## Transition table
 
@@ -21,12 +27,14 @@ Restart are ignored after Quit. Quit is irreversible within an app lifetime.
 | Event | Accepted phase | Result / effects |
 | --- | --- | --- |
 | Start | stopped, failed | starting without PID; launch |
+| Prepare | stopped, failed | preparing; reset restart allowance; await files |
+| Prepared | preparing | starting without PID, at-launch source; launch |
 | Restart | stopped, failed | starting with restart source; launch |
 | Restart | starting, running | stopping(next: restart); cancel monitoring, terminate |
 | Stop | starting, running, stopping | stopping(next: stop); cancel monitoring, terminate; pending Quit retains quit intent |
-| Stop | stopped, failed, waiting | stopped; cancel monitoring and port wait |
+| Stop | stopped, failed, preparing, waiting | stopped; cancel monitoring, file wait and port wait |
 | Quit | starting, running, stopping | stopping(next: quit); cancel monitoring, terminate |
-| Quit | stopped, failed, waiting | stopped; cancel monitoring and complete queued quit callers |
+| Quit | stopped, failed, preparing, waiting | stopped; cancel monitoring and complete queued quit callers |
 | Launched | starting without PID | starting with PID; begin readiness polling |
 | Launch failed | starting | failed; cancel monitoring, report once |
 | Ready | starting with PID | running; stop progress sampling, arm stability timer, deliver pending restart notice |

@@ -371,17 +371,20 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertTrue(configuration.autoRestartServer)
         XCTAssertFalse(configuration.keepsAwakeWhileRunning)
         XCTAssertFalse(configuration.showsPerformanceInMenuBar)
+        XCTAssertFalse(configuration.startsServerAtLaunch)
 
         configuration.setConfirmQuitWhileServerActive(false)
         configuration.setAutoRestartServer(false)
         configuration.setKeepsAwakeWhileRunning(true)
         configuration.setShowsPerformanceInMenuBar(true)
+        configuration.setStartsServerAtLaunch(true)
 
         let reloaded = ServerConfiguration(defaults: defaults)
         XCTAssertFalse(reloaded.confirmQuitWhileServerActive)
         XCTAssertFalse(reloaded.autoRestartServer)
         XCTAssertTrue(reloaded.keepsAwakeWhileRunning)
         XCTAssertTrue(reloaded.showsPerformanceInMenuBar)
+        XCTAssertTrue(reloaded.startsServerAtLaunch)
     }
 
     func testSetupReportsATokenTheKeychainRefused() throws {
