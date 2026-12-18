@@ -18,7 +18,7 @@ extension SettingsView {
                     text: $editor.draft.maxMemory,
                     field: .maxMemory,
                     prompt: "Auto",
-                    note: "The most Metal memory the engine uses, such as 28G. It can only lower the automatic limit."
+                    note: "The most Metal memory the engine uses, such as 28G, up to the GPU limit less a small margin."
                 )
                 textRow(
                     "Context length",

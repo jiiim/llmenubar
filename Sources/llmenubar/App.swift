@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before any window can fix Metal's GPU figure for this process.
+        GPUMemory.noteLaunch()
         MainMenu.install(on: NSApplication.shared)
         NSApp.addSceneRepresentation(settingsScene)
         SettingsNavigation.install { [weak self] in

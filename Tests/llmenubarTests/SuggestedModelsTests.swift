@@ -63,8 +63,8 @@ final class SuggestedModelsTests: XCTestCase {
     func testAQuantNeedsTheSmallestMacWhoseGPUHoldsItWithRoomToSpare() throws {
         let qwen4 = try model(SuggestedModel.qwen4)
         let expected: [(Int, String, String)] = [
-            (32, "UD-IQ1_S", "UD-IQ2_S"), (36, "UD-IQ2_M", "UD-Q3_K_XL"),
-            (48, "UD-IQ4_XS", "UD-Q6_K"), (64, "UD-Q6_K_XL", "UD-Q8_K_XL"),
+            (32, "UD-IQ1_S", "UD-Q2_K_XL"), (36, "UD-IQ3_XXS", "UD-Q3_K_XL"),
+            (48, "UD-IQ4_XS", "UD-Q6_K_XL"), (64, "Q8_0", "UD-Q8_K_XL"),
         ]
         for (memory, smallest, largest) in expected {
             let quants = qwen4.quants.filter { $0.memoryGB == memory }
@@ -72,26 +72,135 @@ final class SuggestedModelsTests: XCTestCase {
             XCTAssertEqual(quants.first?.variant, largest, "\(memory) GB")
         }
         XCTAssertEqual(Set(qwen4.quants.map(\.memoryGB)), [32, 36, 48, 64])
-        XCTAssertEqual(SuggestedQuant("edge", 8).memoryGB, 24, "16 GiB of a 24 GB Mac holds 8 and 8 over")
-        XCTAssertEqual(SuggestedQuant("edge", 8.01).memoryGB, 32)
+        // A 24 GB Mac: 17.76 GiB for the GPU, 16.76 of it Splash's.
+        XCTAssertEqual(SuggestedQuant("edge", 8.75).memoryGB, 24, "8.75 and 8 over fit in 16.76")
+        XCTAssertEqual(SuggestedQuant("edge", 8.77).memoryGB, 32)
+        // A size with no report takes its neighbours' share; any other size
+        // the earlier rule.
+        XCTAssertEqual(SuggestedQuant.gpuShareGiB(ofMacWith: 18), 13.32, accuracy: 0.001)
+        XCTAssertEqual(SuggestedQuant.gpuShareGiB(ofMacWith: 36), 28.08, accuracy: 0.001)
+        XCTAssertEqual(SuggestedQuant.gpuShareGiB(ofMacWith: 192), 161.28, accuracy: 0.001)
+        XCTAssertEqual(SuggestedQuant.gpuShareGiB(ofMacWith: 128), 107.52)
+        XCTAssertEqual(SuggestedQuant.gpuShareGiB(ofMacWith: 8), 8 * 2.0 / 3.0, accuracy: 0.001)
+        let dense = try model(SuggestedModel.dense27B)
+        XCTAssertEqual(dense.quants.first { $0.variant == "UD-Q5_K_M" }?.memoryGB, 36)
     }
 
     func testQuantsThatNeedMoreThanTheMacHasAreKeptApartNotDropped() throws {
         let qwen4 = try model(SuggestedModel.qwen4)
         let split = qwen4.quants(forMacWith: 48)
-        XCTAssertEqual(split.fitting.first?.variant, "UD-Q6_K")
-        XCTAssertEqual(split.larger.map(\.variant), ["UD-Q8_K_XL", "Q8_0", "UD-Q6_K_XL"])
+        XCTAssertEqual(split.fitting.first?.variant, "UD-Q6_K_XL")
+        XCTAssertEqual(split.larger.map(\.variant), ["UD-Q8_K_XL", "Q8_0"])
         XCTAssertEqual(split.fitting.count + split.larger.count, qwen4.quants.count)
         let small = qwen4.quants(forMacWith: 16)
         XCTAssertTrue(small.fitting.isEmpty)
         XCTAssertEqual(small.larger, qwen4.quants)
     }
 
+    func testSplashKeepsBackTheLargerOfOneGiBAndTwoPercent() {
+        XCTAssertEqual(GPUMemory.splashMargin(ofWorkingSet: 10.67), 1)
+        XCTAssertEqual(GPUMemory.splashMargin(ofWorkingSet: 107.52), 2.1504, accuracy: 1e-9)
+        XCTAssertEqual(GPUMemory.splashBudget(ofWorkingSet: 107.52, physicalGiB: 128), 105.3696, accuracy: 1e-9)
+        // A raised limit on a 64 GB Mac: automatically, Splash leaves 10% of
+        // the Mac's memory unwired; an explicit limit is capped by the
+        // working set alone.
+        XCTAssertEqual(GPUMemory.splashBudget(ofWorkingSet: 61, physicalGiB: 64), 57.6, accuracy: 1e-9)
+        XCTAssertEqual(GPUMemory.splashBudget(ofWorkingSet: 61, physicalGiB: 64, maxMemoryGiB: 60), 59.78, accuracy: 1e-9)
+        XCTAssertEqual(GPUMemory.splashBudget(ofWorkingSet: 61, physicalGiB: 64, maxMemoryGiB: 28), 28)
+        XCTAssertEqual(GPUMemory.maxMemoryGiB("28G")!, 28, accuracy: 1e-9)
+        XCTAssertNil(GPUMemory.maxMemoryGiB(""))
+        XCTAssertNil(GPUMemory.maxMemoryGiB("auto"))
+        XCTAssertNil(GPUMemory.maxMemoryGiB("lots"))
+        XCTAssertEqual(GPUMemory.text(107.52), "107.5")
+    }
+
+    func testTheGPULimitIsWhatASplashStartedNowWouldSee() {
+        let metal: UInt64 = 115_448_725_504 // 107.52 GiB
+        let raised: UInt64 = 125_829_120_000
+        func limit(_ current: Int?, launch: Int?, read: Int?, _ bytes: UInt64?) -> Double? {
+            GPUMemory.workingSetGiB(currentWiredLimitMB: current, launchWiredLimitMB: launch, metalRead: (read, bytes))
+        }
+        XCTAssertEqual(limit(0, launch: 0, read: 0, metal)!, 107.52, accuracy: 0.01)
+        XCTAssertEqual(limit(120_000, launch: 0, read: 0, metal)!, 117.1875, accuracy: 1e-9, "a limit set after launch")
+        XCTAssertEqual(limit(120_000, launch: 120_000, read: 120_000, raised)!, 117.1875, accuracy: 1e-9)
+        XCTAssertNil(limit(0, launch: 120_000, read: 120_000, raised),
+                     "a limit removed after launch: the default is not known")
+        XCTAssertNil(limit(0, launch: 120_000, read: 0, raised),
+                     "removed before Metal was asked here, but the app may have fixed the figure already")
+        XCTAssertNil(limit(nil, launch: nil, read: nil, metal))
+        XCTAssertNil(limit(0, launch: 0, read: 0, nil), "no GPU")
+    }
+
+    func testThisMacsSplitFollowsItsGPULimit() throws {
+        let test = SuggestedModel(
+            name: "Test", repository: "owner/test",
+            quants: [SuggestedQuant("big", 98), SuggestedQuant("edge", 90), SuggestedQuant("small", 40)]
+        )
+        // 100 GiB: a budget of 98 GiB, which holds 90 with 8 to spare.
+        let split = test.quants(forGPUWith: 100, physicalGiB: 128)
+        XCTAssertEqual(split.fitting.map(\.variant), ["edge", "small"])
+        XCTAssertEqual(split.larger.map(\.variant), ["big"])
+        XCTAssertEqual(test.quants(forGPUWith: 99.9, physicalGiB: 128).fitting.map(\.variant), ["small"], "just below the edge")
+        XCTAssertEqual(test.quants(forGPUWith: 120, physicalGiB: 128).larger, [], "a raised limit holds them all")
+
+        let qwen4 = try model(SuggestedModel.qwen4)
+        XCTAssertEqual(qwen4.quants(memoryGB: 48, gpuWorkingSetGiB: nil, physicalGiB: 48).larger,
+                       qwen4.quants(forMacWith: 48).larger, "no GPU: the labels' rule")
+        XCTAssertEqual(qwen4.quants(memoryGB: 48, gpuWorkingSetGiB: 107.52, physicalGiB: 128).larger, [])
+    }
+
+    func testAQuantOverSplashsAutomaticBudgetDoesNotFit() throws {
+        let flashNext = try model(SuggestedModel.flashNext)
+        let quant = try XCTUnwrap(flashNext.quants.first { $0.variant == "UD-IQ3_XXS" })
+        // 61 GiB for the GPU on a 64 GB Mac: 57.6 GiB automatically.
+        XCTAssertGreaterThan(quant.heldGiB + SuggestedQuant.spareGiB, 57.6)
+        XCTAssertLessThan(quant.heldGiB + SuggestedQuant.spareGiB, 59.78)
+        XCTAssertTrue(flashNext.quants(forGPUWith: 61, physicalGiB: 64).larger.contains(quant))
+        XCTAssertTrue(flashNext.quants(forGPUWith: 61, physicalGiB: 64, maxMemoryGiB: 60).fitting.contains(quant),
+                      "an explicit limit above the floor")
+    }
+
+    func testWithNoGPULimitTheMemoryLimitStillHolds() throws {
+        let flashNext = try model(SuggestedModel.flashNext)
+        XCTAssertEqual(flashNext.quants(memoryGB: 128, gpuWorkingSetGiB: 107.52, physicalGiB: 128, maxMemoryGiB: 28)
+                           .fitting, [])
+        XCTAssertEqual(flashNext.quants(memoryGB: 128, gpuWorkingSetGiB: nil, physicalGiB: 128, maxMemoryGiB: 28)
+                           .fitting, [], "the fallback keeps the Memory limit")
+        XCTAssertEqual(SuggestedModel.largerHeading(memoryGB: 128, gpuWorkingSetGiB: nil, physicalGiB: 128, maxMemoryGiB: 28),
+                       "Tight or too big for the Memory limit of 28.0 GB")
+        // Without a limit, the fallback splits as the labels do.
+        for model in SuggestedModel.all {
+            for memory in SuggestedQuant.macSizes {
+                XCTAssertEqual(model.quants(memoryGB: memory, gpuWorkingSetGiB: nil, physicalGiB: Double(memory)).larger,
+                               model.quants(forMacWith: memory).larger, "\(model.name), \(memory) GB")
+            }
+        }
+    }
+
+    func testTheHeadingAndHelpNameTheGPULimitWhenThereIsOne() {
+        XCTAssertEqual(SuggestedModel.largerHeading(memoryGB: 64, gpuWorkingSetGiB: 61, physicalGiB: 64),
+                       "Tight or too big for the engine's automatic limit of 57.6 GB")
+        XCTAssertEqual(SuggestedModel.largerHeading(memoryGB: 64, gpuWorkingSetGiB: 61, physicalGiB: 64, maxMemoryGiB: 60),
+                       "Tight or too big for this Mac's GPU limit of 61.0 GB", "a Memory limit replaces the cap")
+        XCTAssertEqual(SuggestedModel.largerHeading(memoryGB: 128, gpuWorkingSetGiB: 107.52, physicalGiB: 128, maxMemoryGiB: 28),
+                       "Tight or too big for the Memory limit of 28.0 GB")
+        XCTAssertEqual(SuggestedModel.largerHeading(memoryGB: 128, gpuWorkingSetGiB: 107.52, physicalGiB: 128, maxMemoryGiB: 120),
+                       "Tight or too big for this Mac's GPU limit of 107.5 GB", "a limit above the GPU's does not hold")
+        XCTAssertEqual(SuggestedModel.largerHeading(memoryGB: 128, gpuWorkingSetGiB: 107.52, physicalGiB: 128),
+                       "Tight or too big for this Mac's GPU limit of 107.5 GB")
+        XCTAssertEqual(SuggestedModel.largerHeading(memoryGB: 128, gpuWorkingSetGiB: nil, physicalGiB: 128),
+                       "Tight or too big for this Mac's 128 GB")
+        XCTAssertEqual(SuggestedModel.menuHelp(memoryGB: 128, gpuWorkingSetGiB: 107.52),
+                       "Each quantization with the Mac memory it needs. This Mac has 128 GB, of which macOS lets the GPU use 107.5 GB.")
+        XCTAssertEqual(SuggestedModel.menuHelp(memoryGB: 16, gpuWorkingSetGiB: nil),
+                       "Each quantization with the Mac memory it needs. This Mac has 16 GB.")
+    }
+
     func testMenuTitlesNameTheQuantAndTheMemoryItNeeds() throws {
         let qwen4 = try model(SuggestedModel.qwen4)
-        let quant = try XCTUnwrap(qwen4.quants.first { $0.variant == "UD-Q6_K_XL" })
-        XCTAssertEqual(quant.menuTitle, "UD-Q6_K_XL, 64 GB")
-        XCTAssertEqual(qwen4.modelID(quant), "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL")
+        let quant = try XCTUnwrap(qwen4.quants.first { $0.variant == "UD-Q8_K_XL" })
+        XCTAssertEqual(quant.menuTitle, "UD-Q8_K_XL, 64 GB")
+        XCTAssertEqual(qwen4.modelID(quant), "unsloth/Qwen4-35B-A3B-GGUF:UD-Q8_K_XL")
         XCTAssertEqual(SuggestedModel.memoryGB(physicalMemory: 128 << 30), 128)
     }
 

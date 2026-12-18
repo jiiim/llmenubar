@@ -28,15 +28,37 @@ struct SuggestedQuant: Equatable, Identifiable, Sendable {
     /// rest of the engine.
     static let spareGiB = 8.0
 
-    /// About what the GPU may use of a Mac's memory by default.
+    /// What the GPU may use of a Mac's memory by default on macOS 26 and
+    /// later, in GiB, as Metal reports it on Macs of each size: from 74% at
+    /// 16 GB to 91% at 512 GB. Gathered from llama.cpp logs and other reports
+    /// in December 2026; some Macs report less.
+    static let reportedGPUShareGiB: [Int: Double] = [
+        16: 11.84, 24: 17.76, 32: 24.96, 48: 37.44, 64: 51.84,
+        96: 77.76, 128: 107.52, 256: 222.72, 512: 464,
+    ]
+
+    /// Shares for the sizes with no report, estimated from their neighbours:
+    /// 16 and 24 GB both report 74%, 32 and 48 GB both 78%, and 192 GB takes
+    /// the lower of 128 GB's 84% and 256 GB's 87%.
+    static let estimatedGPUShare: [Int: Double] = [18: 0.74, 36: 0.78, 192: 0.84]
+
+    /// About what the GPU may use of a Mac's memory by default: the reported
+    /// figure, else the estimate, else the rule of earlier macOS releases
+    /// (two-thirds up to 32 GB, 75% above). It sizes the labels, which
+    /// describe other Macs; this Mac's own split uses its measured limit.
     static func gpuShareGiB(ofMacWith size: Int) -> Double {
-        Double(size) * (size <= 32 ? 2.0 / 3.0 : 0.75)
+        if let reported = reportedGPUShareGiB[size] { return reported }
+        if let share = estimatedGPUShare[size] { return Double(size) * share }
+        return Double(size) * (size <= 32 ? 2.0 / 3.0 : 0.75)
     }
 
-    /// The smallest Mac whose GPU holds the quant with `spareGiB` over.
+    /// The smallest Mac whose GPU holds the quant with `spareGiB` over, within
+    /// what Splash budgets of it, so a label agrees with this Mac's split.
     var memoryGB: Int {
-        Self.macSizes.first { Self.gpuShareGiB(ofMacWith: $0) >= heldGiB + Self.spareGiB }
-            ?? Self.macSizes[Self.macSizes.count - 1]
+        Self.macSizes.first {
+            GPUMemory.splashBudget(ofWorkingSet: Self.gpuShareGiB(ofMacWith: $0), physicalGiB: Double($0))
+                >= heldGiB + Self.spareGiB
+        } ?? Self.macSizes[Self.macSizes.count - 1]
     }
 
     /// `UD-Q6_K_XL, 64 GB`: the quant and the Mac memory it needs.
@@ -142,6 +164,51 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
         (quants.filter { $0.memoryGB <= memoryGB }, quants.filter { $0.memoryGB > memoryGB })
     }
 
+    /// The quants split at Splash's budget on this Mac: a quant fits when it
+    /// and `SuggestedQuant.spareGiB` fit in it.
+    func quants(forGPUWith workingSetGiB: Double, physicalGiB: Double = GPUMemory.physicalGiB,
+                maxMemoryGiB: Double? = nil) -> (fitting: [SuggestedQuant], larger: [SuggestedQuant]) {
+        let budget = GPUMemory.splashBudget(ofWorkingSet: workingSetGiB, physicalGiB: physicalGiB,
+                                            maxMemoryGiB: maxMemoryGiB)
+        let fits: (SuggestedQuant) -> Bool = { $0.heldGiB + SuggestedQuant.spareGiB <= budget }
+        return (quants.filter(fits), quants.filter { !fits($0) })
+    }
+
+    /// This Mac's split, with the Memory limit: by its GPU limit when it is
+    /// known, else by the labels' figure for a Mac of its size, which splits
+    /// as the labels do.
+    func quants(memoryGB: Int, gpuWorkingSetGiB: Double?, physicalGiB: Double = GPUMemory.physicalGiB,
+                maxMemoryGiB: Double? = nil) -> (fitting: [SuggestedQuant], larger: [SuggestedQuant]) {
+        quants(forGPUWith: gpuWorkingSetGiB ?? SuggestedQuant.gpuShareGiB(ofMacWith: memoryGB),
+               physicalGiB: physicalGiB, maxMemoryGiB: maxMemoryGiB)
+    }
+
+    /// The heading over the quants that need more than this Mac has: what
+    /// holds Splash back, the Memory limit or, automatically, its cap at 90%
+    /// of the Mac's memory; else the GPU limit, or the Mac's memory when that
+    /// limit is not known.
+    static func largerHeading(memoryGB: Int, gpuWorkingSetGiB: Double?, physicalGiB: Double = GPUMemory.physicalGiB,
+                              maxMemoryGiB: Double? = nil) -> String {
+        let workingSet = gpuWorkingSetGiB ?? SuggestedQuant.gpuShareGiB(ofMacWith: memoryGB)
+        let recommended = workingSet - GPUMemory.splashMargin(ofWorkingSet: workingSet)
+        if let limit = maxMemoryGiB {
+            if limit < recommended {
+                return "Tight or too big for the Memory limit of \(GPUMemory.text(limit)) GB"
+            }
+        } else if physicalGiB * 0.9 < recommended {
+            return "Tight or too big for the engine's automatic limit of \(GPUMemory.text(physicalGiB * 0.9)) GB"
+        }
+        guard let gpu = gpuWorkingSetGiB else { return "Tight or too big for this Mac's \(memoryGB) GB" }
+        return "Tight or too big for this Mac's GPU limit of \(GPUMemory.text(gpu)) GB"
+    }
+
+    /// The menu's help: what the labels mean and what this Mac has.
+    static func menuHelp(memoryGB: Int, gpuWorkingSetGiB: Double?) -> String {
+        let intro = "Each quantization with the Mac memory it needs."
+        guard let gpu = gpuWorkingSetGiB else { return "\(intro) This Mac has \(memoryGB) GB." }
+        return "\(intro) This Mac has \(memoryGB) GB, of which macOS lets the GPU use \(GPUMemory.text(gpu)) GB."
+    }
+
     /// This Mac's memory in GB, as Apple names it.
     static func memoryGB(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {
         Int((Double(physicalMemory) / Double(1 << 30)).rounded())
@@ -153,18 +220,30 @@ struct ModelSuggestionsMenu: View {
     @Binding var model: String
     /// The engine the suggestions are for.
     let build: SplashBuild
+    /// The Memory limit (`--max-memory`) the suggestions are for; empty for
+    /// auto.
+    var maxMemory = ""
+    /// The GPU limit, kept current: `sysctl iogpu.wired_limit_mb` can change
+    /// it while the app runs, and the engine's next start uses the new one.
+    /// The menu's content is not rebuilt when it opens, so the limit is read
+    /// again when the pointer reaches the menu (before its tooltip or a
+    /// click), when the app becomes active, and as any menu opens. Nothing
+    /// polls: a closed Settings window is hidden, not destroyed, and a
+    /// polling task would keep waking the app.
+    @State private var gpu = GPUMemory.recommendedWorkingSetGiB()
 
     var body: some View {
         let memory = SuggestedModel.memoryGB()
+        let limit = GPUMemory.maxMemoryGiB(maxMemory)
         Menu("Suggestions") {
             ForEach(SuggestedModel.available(build: build)) { suggestion in
                 Menu(suggestion.menuTitle) {
-                    let quants = suggestion.quants(forMacWith: memory)
+                    let quants = suggestion.quants(memoryGB: memory, gpuWorkingSetGiB: gpu, maxMemoryGiB: limit)
                     buttons(for: quants.fitting, of: suggestion)
                     // Under a heading rather than greyed out: they can still
                     // be picked.
                     if !quants.larger.isEmpty {
-                        Section("Tight or too big for this Mac's \(memory) GB") {
+                        Section(SuggestedModel.largerHeading(memoryGB: memory, gpuWorkingSetGiB: gpu, maxMemoryGiB: limit)) {
                             buttons(for: quants.larger, of: suggestion)
                         }
                     }
@@ -172,7 +251,20 @@ struct ModelSuggestionsMenu: View {
             }
         }
         .fixedSize()
-        .help("Each quantization with the Mac memory it needs. This Mac has \(memory) GB.")
+        .help(SuggestedModel.menuHelp(memoryGB: memory, gpuWorkingSetGiB: gpu))
+        .onAppear { refreshGPULimit() }
+        .onHover { inside in if inside { refreshGPULimit() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshGPULimit()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            refreshGPULimit()
+        }
+    }
+
+    private func refreshGPULimit() {
+        let now = GPUMemory.recommendedWorkingSetGiB()
+        if now != gpu { gpu = now }
     }
 
     private func buttons(for quants: [SuggestedQuant], of suggestion: SuggestedModel) -> some View {

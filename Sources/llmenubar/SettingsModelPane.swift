@@ -50,7 +50,8 @@ extension SettingsView {
                         },
                         trailing: {
                             AnyView(HStack(spacing: 8) {
-                                ModelSuggestionsMenu(model: $editor.draft.huggingFaceModel, build: derived.build)
+                                ModelSuggestionsMenu(model: $editor.draft.huggingFaceModel, build: derived.build,
+                                                     maxMemory: editor.candidate(from: editor.draft).maxMemory)
                                 recentModelsMenu
                             })
                         }
