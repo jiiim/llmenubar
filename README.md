@@ -25,6 +25,7 @@ LLMenuBar is a lightweight, native macOS menu bar app that starts, stops, and co
   - [DMG](#dmg)
 - [Initial Setup](#initial-setup)
 - [Settings](#settings)
+- [GPU Memory](#gpu-memory)
 - [Privacy and Network Access](#privacy-and-network-access)
 - [Loop Adapters](#loop-adapters)
 - [Uninstall](#uninstall)
@@ -100,7 +101,7 @@ The upgrade does not quit LLMenuBar or stop the `splash` process it manages. The
 The first time LLMenuBar opens, it asks for two things before starting anything: the inference engine to run and the model to serve. Everything here can be changed later in Settings.
 
 - **Inference Engine.** Homebrew's `splash` and `Splash.app` are listed when they are installed, each with its version and a **Use** button. If an engine is not installed, its item shows how to get it: a copyable `brew install` command or a link to Splash's releases. **Another location** accepts any `splash` executable, such as the one from a source checkout, or a `Splash.app` located elsewhere.
-- **Large Language Model.** Enter a Hugging Face model as `owner/repo`, optionally followed by `:VARIANT`, or pick one from **Suggestions**, which lists each suggested model's quantizations with the Mac memory each needs. Those that are tight or too big for your Mac are listed under a heading and can still be picked. Under the model field, LLMenuBar shows whether the model is already downloaded or how much more it needs and whether it fits. For a private or gated model, optionally add an access token. Or choose **On this Mac** and select a GGUF file or a local model folder.
+- **Large Language Model.** Enter a Hugging Face model as `owner/repo`, optionally followed by `:VARIANT`, or pick one from **Suggestions**, which lists each suggested model's quantizations with the Mac memory each needs. Those that are tight or too big for the memory your Mac's GPU may use are listed under a heading and can still be picked. Under the model field, LLMenuBar shows whether the model is already downloaded or how much more it needs and whether it fits. For a private or gated model, optionally add an access token. Or choose **On this Mac** and select a GGUF file or a local model folder.
 - **Download location.** For a Hugging Face model, this shows the download folder and the free space there. If your shell profile sets a Hugging Face location, it is detected once here and saved with your choices.
 
 **Continue** becomes available once both choices work, and it tells you what is missing until then.
@@ -125,6 +126,31 @@ The Settings window keeps a draft until you press **Apply**; closing it or press
 <p align="center">
   <img src="https://raw.githubusercontent.com/jiiim/llmenubar-arr/main/images/settings-general-00A.png" width="688" alt="Settings | General Pane">
 </p>
+
+## GPU Memory
+
+macOS lets the GPU use only part of a Mac's memory. Splash uses at most that GPU limit less a small margin (2%, at least 1 GB), and on its own it also stays under 90% of the Mac's memory. A **Memory limit** set in **Settings → Memory** replaces the 90% cap but still stays under the GPU limit less its margin. The **Suggestions** menu beside the model field, in setup and in **Settings → Model**, uses whichever limit applies to decide which quantizations of a suggested model fit, and its tooltip shows your Mac's GPU limit.
+
+The share grows with the Mac's memory. These are the defaults typically seen on macOS 26 and later:
+
+| Mac memory | Share for the GPU | Example |
+| --- | --- | --- |
+| 16–24 GB | about 74% | 17.8 GB of 24 GB |
+| 32–48 GB | about 78% | 37.4 GB of 48 GB |
+| 64–96 GB | about 81% | 51.8 GB of 64 GB |
+| 128 GB | about 84% | 107.5 GB |
+| 256 GB | about 87% | 222.7 GB |
+| 512 GB | about 91% | 464 GB |
+
+The above figures come from user reports rather than from Apple. The Mac memory that menu shows for each quantization is the smallest Mac that holds it at these shares.
+
+To change the GPU limit, run this in Terminal with a value in MB (1 GB is 1024 MB, so 112 GB is 114688), then stop and start the server, since Splash reads the limit when it starts. The change applies to every app on the Mac, not only Splash:
+
+```sh
+sudo sysctl iogpu.wired_limit_mb=<MB>
+```
+
+`0` returns to the default, and restarting the Mac does too. Memory the GPU holds stays out of reach of macOS and other apps. Leave at least 10 GB for them on a 64 GB Mac and 16 GB on 128 GB; with less, the Mac can slow down, swap heavily, or stop responding. On a 16, 24, or 32 GB Mac the default already leaves only 4 to 7 GB, so there is little to gain.
 
 ## Privacy and Network Access
 
