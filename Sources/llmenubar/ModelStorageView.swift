@@ -103,20 +103,52 @@ struct ModelStorageOutcomeLine: View {
             Label("Downloaded", systemImage: "checkmark.circle.fill")
                 .font(.footnote)
                 .foregroundStyle(.green)
+        case .fits:
+            if let text = Self.message(for: report, subject: subject) {
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .wontFit:
+            if let text = Self.message(for: report, subject: subject) {
+                Label(text, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// What the line says of a download that is still to come: how much data
+    /// it fetches that the cache lacks, and how much room the download
+    /// location has for it. Nil where the report has no such download.
+    static func message(for report: ModelStorageReport, subject: ModelDownloadSubject) -> String? {
+        let noun: String
+        switch subject {
+        case .model: noun = "model"
+        case .draft: noun = "draft"
+        case .loopAdapter: noun = "adapter"
+        }
+        let amount = report.mayReuseCachedCopy ? "up to " : "about "
+        switch report.outcome {
         case .fits(let bytes):
-            Text("Needs \(report.mayReuseCachedCopy ? "up to " : "about ")\(Self.size(bytes)) more, and fits.\(subject == .model ? " A draft model is not counted." : "")")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            var text = "Downloads \(amount)\(size(bytes)) of \(noun) data not on this Mac yet."
+            if let free = report.freeBytes { text += " \(size(free)) is available in the download location." }
+            if subject == .model { text += " A draft model is not counted." }
+            return text
         case .wontFit(let bytes):
-            Label(
-                report.mayReuseCachedCopy
-                    ? "Needs up to \(Self.size(bytes)) more, and only \(Self.size(report.freeBytes ?? 0)) is free in the download location. Splash may update an older copy in the cache and need less space."
-                    : "Needs about \(Self.size(bytes)) more, and only \(Self.size(report.freeBytes ?? 0)) is free in the download location. Choose another location\(subject == .model ? " or a smaller model" : "").",
-                systemImage: "exclamationmark.triangle.fill"
-            )
-            .font(.footnote)
-            .foregroundStyle(.orange)
-            .fixedSize(horizontal: false, vertical: true)
+            // A download also keeps `slackBytes` free for a draft and working
+            // files, so it can fail to fit with room for the data itself.
+            let (required, overflow) = bytes.addingReportingOverflow(ModelStorageReport.slackBytes)
+            let head = "Downloads \(amount)\(size(bytes)) of \(noun) data not on this Mac yet. "
+                + "With the \(size(ModelStorageReport.slackBytes)) it keeps free for \(subject == .model ? "a draft and " : "")working files it needs "
+                + "\(size(overflow ? .max : required)), and only \(size(report.freeBytes ?? 0)) is available in the download location."
+            return report.mayReuseCachedCopy
+                ? head + " Splash may update an older copy in the cache and need less space."
+                : head + " Choose another location\(subject == .model ? " or a smaller model" : "")."
+        case .unknown, .alreadyDownloaded:
+            return nil
         }
     }
 }

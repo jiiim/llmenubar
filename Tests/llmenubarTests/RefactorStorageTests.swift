@@ -279,6 +279,49 @@ final class RefactorStorageTests: XCTestCase {
         XCTAssertTrue(SplashDerivedState.offlineIssues(for: config, build: build("1.9.0")).isEmpty, "1.9.0 reads and ignores it")
     }
 
+    /// A download line says what is still to fetch and what room the download
+    /// location has, so the amount reads as data to come, not as a shortfall.
+    @MainActor
+    func testTheDownloadLineSaysWhatIsToComeAndWhatRoomThereIs() {
+        let location = ModelCache.Location(path: "/x", source: .llmenubar)
+        func message(_ outcome: ModelStorageReport.Outcome, free: Int64?, reuse: Bool = false,
+                     _ subject: ModelDownloadSubject = .model) -> String? {
+            var report = ModelStorageReport(location: location, freeBytes: free, outcome: outcome)
+            report.mayReuseCachedCopy = reuse
+            return ModelStorageOutcomeLine.message(for: report, subject: subject)
+        }
+        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        let need: Int64 = 31_280_000_000, free: Int64 = 450_000_000_000
+
+        let fits = message(.fits(bytes: need), free: free)
+        XCTAssertEqual(
+            fits,
+            "Downloads about \(size(need)) of model data not on this Mac yet. \(size(free)) is available in the download location. A draft model is not counted.")
+        XCTAssertFalse(fits?.contains("Needs") == true)
+
+        XCTAssertEqual(
+            message(.wontFit(bytes: need), free: 5_000_000_000),
+            "Downloads about \(size(need)) of model data not on this Mac yet. With the \(size(1_000_000_000)) it keeps free for a draft and working files it needs \(size(need + 1_000_000_000)), and only \(size(5_000_000_000)) is available in the download location. Choose another location or a smaller model.")
+        // Room for the data but not for the reserve beside it says so.
+        XCTAssertEqual(
+            message(.wontFit(bytes: 10_000_000_000), free: 10_500_000_000),
+            "Downloads about \(size(10_000_000_000)) of model data not on this Mac yet. With the \(size(1_000_000_000)) it keeps free for a draft and working files it needs \(size(11_000_000_000)), and only \(size(10_500_000_000)) is available in the download location. Choose another location or a smaller model.")
+        XCTAssertEqual(
+            message(.wontFit(bytes: need), free: 5_000_000_000, reuse: true),
+            "Downloads up to \(size(need)) of model data not on this Mac yet. With the \(size(1_000_000_000)) it keeps free for a draft and working files it needs \(size(need + 1_000_000_000)), and only \(size(5_000_000_000)) is available in the download location. Splash may update an older copy in the cache and need less space.")
+        XCTAssertEqual(
+            message(.fits(bytes: 1_000_000_000), free: free, .draft),
+            "Downloads about \(size(1_000_000_000)) of draft data not on this Mac yet. \(size(free)) is available in the download location.")
+        XCTAssertEqual(
+            message(.wontFit(bytes: 1_000_000_000), free: 100, .draft),
+            "Downloads about \(size(1_000_000_000)) of draft data not on this Mac yet. With the \(size(1_000_000_000)) it keeps free for working files it needs \(size(2_000_000_000)), and only \(size(100)) is available in the download location. Choose another location.")
+        XCTAssertEqual(
+            message(.wontFit(bytes: 1_000_000_000), free: 100, .loopAdapter),
+            "Downloads about \(size(1_000_000_000)) of adapter data not on this Mac yet. With the \(size(1_000_000_000)) it keeps free for working files it needs \(size(2_000_000_000)), and only \(size(100)) is available in the download location. Choose another location.")
+        XCTAssertNil(message(.alreadyDownloaded, free: free))
+        XCTAssertNil(message(.unknown, free: free))
+    }
+
     func testSplashDataDirectoryChangesTriggerDerivedRefreshWithoutTouchingOtherVars() {
         var base = ServerConfiguration.Config()
         base.splashPath = TestHost.splashPath
