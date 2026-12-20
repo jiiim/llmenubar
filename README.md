@@ -13,7 +13,7 @@
 LLMenuBar is a lightweight, native macOS menu bar app that starts, stops, and configures a local inference engine that you install separately. It currently supports the [Splash](https://github.com/incoai/splash) inference engine.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/jiiim/llmenubar-arr/main/images/menu-bar-menu-00B.png" width="436" alt="LLMenuBar menu">
+  <img src="https://raw.githubusercontent.com/jiiim/llmenubar-arr/main/images/menu-bar-menu-00C.png" width="469" alt="LLMenuBar menu">
 </p>
 
 ## Contents
@@ -124,7 +124,7 @@ The Settings window keeps a draft until you press **Apply**; closing it or press
 - **Diagnostics**: where the log is kept and how large it may grow, and a switch to make the engine record a crash trace.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/jiiim/llmenubar-arr/main/images/settings-general-00A.png" width="688" alt="Settings | General Pane">
+  <img src="https://raw.githubusercontent.com/jiiim/llmenubar-arr/main/images/settings-general-00B.png" width="670" alt="Settings | General Pane">
 </p>
 
 ## GPU Memory
