@@ -128,7 +128,8 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         }
         if lowercased.contains("reasoning") || lowercased.contains("thinking")
             || lowercased.contains("sampling") || lowercased.contains("concurrent")
-            || lowercased.contains("--shutdown-timeout") || lowercased.contains("--gpu-share") {
+            || lowercased.contains("--shutdown-timeout") || lowercased.contains("--gpu-share") || lowercased.contains("--decode-gap")
+            || lowercased.contains("--queue-size") {
             return .requests
         }
         if lowercased.contains("neural engine") || lowercased.contains("calibrat") { return .memory }

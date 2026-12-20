@@ -283,6 +283,15 @@ final class ConfigurationValidationTests: XCTestCase {
         }
         qwen4.maxContext = "1048577"
         XCTAssertTrue(qwen4.validationErrors(derived: derived("1.7.6"))[.maxContext]?.contains("up to 1048576 ") == true)
+        // Muse Glimmer serves its whole native window, as Qwen4 does.
+        var muse = valid()
+        muse.huggingFaceModel = "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"
+        for text in ["1024K", "1048576"] {
+            muse.maxContext = text
+            XCTAssertNil(muse.validationErrors(derived: derived("1.9.0"))[.maxContext], text)
+        }
+        muse.maxContext = "1048577"
+        XCTAssertTrue(muse.validationErrors(derived: derived("1.9.0"))[.maxContext]?.contains("up to 1048576 ") == true)
         other.maxContext = "1010000"
         XCTAssertNil(other.validationErrors(derived: derived("1.7.6"))[.maxContext])
     }
@@ -397,18 +406,40 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think>.", "only Inkling closes with it")
     }
 
+    func testAMuseGlimmerModelMayEndItsThinkingWithItsOwnClose() {
+        var config = valid()
+        config.huggingFaceModel = "unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL"
+        for good in ["Done.</think>", "Done.<|eom|>", "Done.<|eom|> \n"] {
+            config.thinkingEndText = good
+            XCTAssertNil(config.validationErrors()[.thinkingEndText], good)
+        }
+        config.thinkingEndText = "Done."
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think> or <|eom|>.")
+        config.thinkingEndText = "Done.<|end_message|>"
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think> or <|eom|>.",
+                       "Inkling's close is not Muse Glimmer's")
+
+        config.huggingFaceModel = "owner/Inkling-2-GGUF:Q4"
+        config.thinkingEndText = "Done.<|eom|>"
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think> or <|end_message|>.",
+                       "Muse Glimmer's close is not Inkling's")
+        config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think>.")
+    }
+
     func testALaunchLeavesTheClosingOfALocalModelsThinkingToSplash() {
         var config = valid()
         config.modelSource = .local
         config.modelPath = "/models/m.gguf"
         var derived = SplashDerivedState()
         derived.leavesModelIdentityToSplash = true
-        for text in ["Done.<|end_message|>", "Done.</think>"] {
+        for text in ["Done.<|end_message|>", "Done.<|eom|>", "Done.</think>"] {
             config.thinkingEndText = text
             XCTAssertNil(config.validationErrors(derived: derived)[.thinkingEndText], text)
         }
         config.thinkingEndText = "Done."
-        XCTAssertNotNil(config.validationErrors(derived: derived)[.thinkingEndText])
+        XCTAssertEqual(config.validationErrors(derived: derived)[.thinkingEndText],
+                       "The text must end with </think>, <|end_message|> or <|eom|>.")
     }
 
     func testValuesSplashWouldReadAsOptionsOrRefuse() {
@@ -459,6 +490,7 @@ final class ConfigurationValidationTests: XCTestCase {
         config.requestTimeout = "1h"
         config.queueSize = "1"
         config.decodeShare = "0"
+        config.decodeGap = "1"
         XCTAssertEqual(config.validationErrors(), [:])
 
         config.maxMemory = "lots"
@@ -476,11 +508,12 @@ final class ConfigurationValidationTests: XCTestCase {
         config.requestTimeout = "0"
         config.queueSize = "0"
         config.decodeShare = "-1"
+        config.decodeGap = "0"
         let errors = config.validationErrors()
         for field in [
             Config.Field.maxMemory, .maxContext, .pleMemory, .expertMemory, .sparseKVMemory, .idleRelease,
             .maxCacheDisk, .maxCacheDiskWrites, .servedModelNames, .thinkingTokenBudget, .maxRequestSize,
-            .maxImagePixels, .requestTimeout, .queueSize, .decodeShare,
+            .maxImagePixels, .requestTimeout, .queueSize, .decodeShare, .decodeGap,
         ] {
             XCTAssertNotNil(errors[field], field.rawValue)
         }
@@ -613,16 +646,108 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertEqual(config.validationErrors(derived: derived), [:])
     }
 
-    func testConcurrentRequestsTakeOneToEight() {
+    func testConcurrentRequestsTakeTheRangeTheEngineStates() {
+        func derived(_ version: String, help: String? = nil) -> SplashDerivedState {
+            var state = SplashDerivedState()
+            state.build = SplashBuild(
+                identity: .splash(version: version),
+                serveFlags: ["--model", "--port", "--host", "--max-concurrent-requests"],
+                serveRanges: help.map(SplashBuild.parseServeRanges(fromHelp:)) ?? [:]
+            )
+            return state
+        }
         var config = valid()
+        let older = derived("1.8.2")
         for good in ["1", "4", "8", "+3", "03", "４", " 5 "] {
             config.maxConcurrentRequests = good
-            XCTAssertNil(config.validationErrors()[.maxConcurrentRequests], good)
+            XCTAssertNil(config.validationErrors(derived: older)[.maxConcurrentRequests], good)
+            XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.maxConcurrentRequests], good)
         }
         for bad in ["0", "9", "x", "2.5", "-1", "3_0", "1e0"] {
             config.maxConcurrentRequests = bad
-            XCTAssertNotNil(config.validationErrors()[.maxConcurrentRequests], bad)
+            XCTAssertNotNil(config.validationErrors(derived: older)[.maxConcurrentRequests], bad)
         }
+        for bad in ["0", "65", "x", "2.5", "-1", "6_5", "1e0"] {
+            config.maxConcurrentRequests = bad
+            XCTAssertNotNil(config.validationErrors(derived: derived("1.9.0"))[.maxConcurrentRequests], bad)
+        }
+        config.maxConcurrentRequests = "64"
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.maxConcurrentRequests])
+        XCTAssertEqual(
+            config.validationErrors(derived: older)[.maxConcurrentRequests], "Use a whole number from 1 to 8.")
+        XCTAssertNil(config.validationErrors()[.maxConcurrentRequests], "a release not known is left to Splash")
+
+        // The limit the help states decides, whatever the release number says.
+        let stated = "  --max-concurrent-requests REQUESTS\n                        requests the engine runs at once, 1 to 16; more\n"
+        config.maxConcurrentRequests = "16"
+        XCTAssertNil(config.validationErrors(derived: derived("1.8.2", help: stated))[.maxConcurrentRequests])
+        config.maxConcurrentRequests = "17"
+        XCTAssertNotNil(config.validationErrors(derived: derived("1.9.0", help: stated))[.maxConcurrentRequests])
+    }
+
+    func testTheRequestQueueTakesAutoFromSplash190() {
+        func derived(_ version: String) -> SplashDerivedState {
+            var state = SplashDerivedState()
+            state.build = SplashBuild(
+                identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--queue-size"])
+            return state
+        }
+        var config = valid()
+        for good in ["auto", "AUTO", " Auto "] {
+            config.queueSize = good
+            XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.queueSize], good)
+            XCTAssertNil(config.validationErrors()[.queueSize], "a release not known is left to Splash: \(good)")
+            XCTAssertTrue(
+                config.validationErrors(derived: derived("1.8.2"))[.queueSize]?.contains("Splash 1.9.0") == true, good)
+        }
+        for number in ["1", "32", "+3"] {
+            config.queueSize = number
+            XCTAssertNil(config.validationErrors(derived: derived("1.8.2"))[.queueSize], number)
+            XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.queueSize], number)
+        }
+        for bad in ["0", "-1", "x", "auto1", "1.5"] {
+            config.queueSize = bad
+            XCTAssertNotNil(config.validationErrors(derived: derived("1.9.0"))[.queueSize], bad)
+        }
+        config.queueSize = "x"
+        XCTAssertEqual(
+            config.validationErrors(derived: derived("1.9.0"))[.queueSize], "Use auto, or a whole number greater than 0.")
+        XCTAssertEqual(
+            config.validationErrors(derived: derived("1.8.2"))[.queueSize], "Use a whole number greater than 0.")
+    }
+
+    func testThePromptStepTimeTakesWholeMillisecondsWithinTheEnginesRange() {
+        func derived(_ version: String, flags: [String] = ["--model", "--port", "--host", "--decode-gap"],
+                     help: String? = nil) -> SplashDerivedState {
+            var state = SplashDerivedState()
+            state.build = SplashBuild(
+                identity: .splash(version: version), serveFlags: Set(flags),
+                serveRanges: help.map(SplashBuild.parseServeRanges(fromHelp:)) ?? [:])
+            return state
+        }
+        var config = valid()
+        XCTAssertEqual(SettingsPane.containing(.decodeGap), .requests)
+        for good in ["1", "500", "30000", "+5", "05", "１０", " 250 ", "1_0"] {
+            config.decodeGap = good
+            XCTAssertNil(config.validationErrors()[.decodeGap], good)
+        }
+        for bad in ["0", "30001", "-1", "x", "0.5", "1e3", "1__0"] {
+            config.decodeGap = bad
+            XCTAssertNotNil(config.validationErrors()[.decodeGap], bad)
+        }
+        config.decodeGap = ""
+        XCTAssertNil(config.validationErrors()[.decodeGap], "blank is the default")
+
+        let stated = "  --decode-gap MS       the longest a prompt's prefill runs at once, in milliseconds from 1 to\n                        2000: their wait\n"
+        config.decodeGap = "2001"
+        XCTAssertNotNil(config.validationErrors(derived: derived("1.9.0", help: stated))[.decodeGap])
+        config.decodeGap = "2000"
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.0", help: stated))[.decodeGap])
+
+        config.decodeGap = "250"
+        let before = derived("1.8.2", flags: ["--model", "--port", "--host"])
+        XCTAssertTrue(config.validationErrors(derived: before)[.decodeGap]?.contains("--decode-gap") == true)
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.decodeGap])
     }
 
     func testSamplingDefaultsFollowTheRangesSplashChecks() {

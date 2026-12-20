@@ -45,7 +45,8 @@ extension SettingsView {
                                 installedSelection: SplashInstallation.selection(for: draft),
                                 installedBases: derived.build.reusesInstalledBaseOffline
                                     ? SplashInstallation.installedBases(for: draft) : [],
-                                tableRule: derived.build.sharedTableRule
+                                tableRule: derived.build.sharedTableRule,
+                                records: derived.build.assemblyRecords
                             ))
                         },
                         trailing: {
@@ -91,7 +92,8 @@ extension SettingsView {
                                 offline: draft.offline,
                                 offlineChecksMatch: derived.build.offlineChecksMatch,
                                 installedSelection: SplashInstallation.selection(for: draft),
-                                tableRule: derived.build.sharedTableRule
+                                tableRule: derived.build.sharedTableRule,
+                                records: derived.build.assemblyRecords
                             ))
                         },
                         trailing: {

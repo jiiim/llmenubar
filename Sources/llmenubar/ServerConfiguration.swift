@@ -267,6 +267,9 @@ final class ServerConfiguration {
         var queueSize = ""
         var maxConcurrentRequests = ""
         var decodeShare = ""
+        /// The longest a prompt's prefill runs at once while other requests
+        /// decode, in milliseconds: `--decode-gap`, from Splash 1.9.0.
+        var decodeGap = ""
         /// The share of GPU time the engine uses, a whole percent from 50 to
         /// 100: `--gpu-share`, from Splash 1.8.1.
         var gpuShare = ""
@@ -808,6 +811,7 @@ extension ServerConfiguration.Config {
         config.samplingFrequencyPenalty = trimmed(samplingFrequencyPenalty)
         config.samplingRepetitionPenalty = trimmed(samplingRepetitionPenalty)
         config.decodeShare = trimmed(decodeShare)
+        config.decodeGap = trimmed(decodeGap)
         config.gpuShare = trimmed(gpuShare)
         config.logPath = path(logPath)
         return config
@@ -903,6 +907,7 @@ extension ServerConfiguration.Config {
         samplingFrequencyPenalty = c.value(.samplingFrequencyPenalty, d.samplingFrequencyPenalty)
         samplingRepetitionPenalty = c.value(.samplingRepetitionPenalty, d.samplingRepetitionPenalty)
         decodeShare = c.value(.decodeShare, d.decodeShare)
+        decodeGap = c.value(.decodeGap, d.decodeGap)
         gpuShare = c.value(.gpuShare, d.gpuShare)
         verifyRows = c.value(.verifyRows, d.verifyRows)
         allowIdleSleep = c.value(.allowIdleSleep, d.allowIdleSleep)

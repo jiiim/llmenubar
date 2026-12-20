@@ -77,9 +77,10 @@ struct SplashDerivedState: Equatable, Sendable {
         let installationLink = SplashInstallation.selection(for: config)?.linkPath()
         // From 1.8.1 a start with a local draft or a LoRA adapter serves the
         // model as installed without them, whatever the Hub cache holds.
-        let installed = installationLink.map(SplashInstallation.hasVerifiedAssembly(at:)) == true
+        let records = build.assemblyRecords
+        let installed = installationLink.map { SplashInstallation.hasVerifiedAssembly(at: $0, records: records) } == true
             || (build.reusesInstalledBaseOffline
-                && SplashInstallation.installedBases(for: config).contains { $0.hasVerifiedAssembly() })
+                && SplashInstallation.installedBases(for: config).contains { $0.hasVerifiedAssembly(records: records) })
         if config.requiresOfflineCache(for: .huggingFaceModel),
            !installed,
            !ModelCache.holdsModel(
@@ -261,7 +262,7 @@ extension ServerConfiguration.Config {
         case weights, kvFormat, stateFormat, activations, cachedStates, disableANE, recalibrateANE
         case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, persistentCache, cacheDirectory
         case servedModelNames, announceServedName, reasoningEffort, thinkingTokenBudget, thinkingEndText, strictThinking
-        case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout, queueSize, maxConcurrentRequests, decodeShare, gpuShare
+        case maxRequestSize, maxImagePixels, requestTimeout, shutdownTimeout, queueSize, maxConcurrentRequests, decodeShare, decodeGap, gpuShare
         case samplingTemperature, samplingTopP, samplingTopK, samplingMinP
         case samplingPresencePenalty, samplingFrequencyPenalty, samplingRepetitionPenalty
         case verifyRows, allowIdleSleep
@@ -413,10 +414,12 @@ extension ServerConfiguration.Config {
             SplashOptionValues.isAuto($0) || SplashOptionValues.byteCount($0) != nil
         }
         // The engine takes 1024K from Splash 1.7.6, but a model serves up to
-        // its own limit: Qwen4-35B-A3B 1,048,576 tokens, the others 1,010,000.
+        // its own limit: Qwen4-35B-A3B and Muse Glimmer 1,048,576 tokens, the
+        // others 1,010,000.
         let spacingCeiling = SplashOptionValues.maximumContextTokens(for: derived.build)
         let contextCeiling = derived.leavesModelIdentityToSplash
             || ModelFamily.isQwen4(self, localIdentity: derived.localModelIdentity)
+            || ModelFamily.isMuseGlimmer(self, localIdentity: derived.localModelIdentity)
             ? spacingCeiling : SplashOptionValues.previousMaximumContextTokens
         check(maxContext, .maxContext, "Use auto, or a token count up to \(contextCeiling) such as 100K or 1M.", &errors) {
             SplashOptionValues.isAuto($0) || SplashOptionValues.contextTokens($0, maximum: contextCeiling) != nil
@@ -498,17 +501,21 @@ extension ServerConfiguration.Config {
         }
         // Splash stops the start of a model whose thinking end text does not end
         // with the close of its thinking. </think> stands for every model's close;
-        // an Inkling model's own, <|end_message|>, also ends it. How many tokens
-        // the text takes only the tokenizer says.
+        // a model's own, Inkling's <|end_message|> or Muse Glimmer's <|eom|>, also
+        // ends it. How many tokens the text takes only the tokenizer says.
         if !thinkingEndText.isEmpty {
             let text = SplashOptionValues.withoutTrailingWhitespace(thinkingEndText)
-            let inkling = ModelFamily.isInkling(self, localIdentity: derived.localModelIdentity)
-            // A launch has not read a local model's folder, so it may be an Inkling model.
-            let mayBeInkling = inkling || derived.leavesModelIdentityToSplash
-            if !text.hasSuffix("</think>"), !(mayBeInkling && text.hasSuffix("<|end_message|>")) {
-                fail(.thinkingEndText, inkling
-                    ? "The text must end with </think> or <|end_message|>."
-                    : "The text must end with </think>.")
+            // A launch has not read a local model's folder, so it may be of either family.
+            var closes: [String] = []
+            if ModelFamily.isInkling(self, localIdentity: derived.localModelIdentity)
+                || derived.leavesModelIdentityToSplash { closes.append("<|end_message|>") }
+            if ModelFamily.isMuseGlimmer(self, localIdentity: derived.localModelIdentity)
+                || derived.leavesModelIdentityToSplash { closes.append("<|eom|>") }
+            if !text.hasSuffix("</think>"), !closes.contains(where: text.hasSuffix) {
+                let names = ["</think>"] + closes
+                let list = names.count == 1 ? names[0]
+                    : names.dropLast().joined(separator: ", ") + " or " + names[names.count - 1]
+                fail(.thinkingEndText, "The text must end with \(list).")
             }
         }
 
@@ -531,14 +538,24 @@ extension ServerConfiguration.Config {
         check(shutdownTimeout, .shutdownTimeout, stopGraceMessage, &errors) {
             SplashOptionValues.isShutdownTimeout($0)
         }
-        check(queueSize, .queueSize, "Use a whole number greater than 0.", &errors) {
-            (SplashOptionValues.pythonInteger($0) ?? 0) > 0
+        // Before Splash 1.9.0 an engine refuses auto, so the message does not offer it.
+        let queueSizeAuto = derived.build.supportsQueueSizeAuto
+        check(queueSize, .queueSize,
+              queueSizeAuto ? "Use auto, or a whole number greater than 0." : "Use a whole number greater than 0.",
+              &errors) {
+            if SplashOptionValues.isAutoQueueSize($0) { return true }
+            return (SplashOptionValues.pythonInteger($0) ?? 0) > 0
         }
-        check(maxConcurrentRequests, .maxConcurrentRequests, "Use a whole number from \(SplashOptionValues.concurrentRequestRange.lowerBound) to \(SplashOptionValues.concurrentRequestRange.upperBound).", &errors) {
-            SplashOptionValues.pythonInteger($0).map(SplashOptionValues.concurrentRequestRange.contains) ?? false
+        let concurrentRange = derived.build.concurrentRequestRange
+        check(maxConcurrentRequests, .maxConcurrentRequests, "Use a whole number from \(concurrentRange.lowerBound) to \(concurrentRange.upperBound).", &errors) {
+            SplashOptionValues.pythonInteger($0).map(concurrentRange.contains) ?? false
         }
         check(decodeShare, .decodeShare, "Use a number such as 0.5.", &errors) {
             SplashOptionValues.nonnegativeDecimal($0) != nil
+        }
+        let gapRange = derived.build.decodeGapRange
+        check(decodeGap, .decodeGap, "Use whole milliseconds from \(gapRange.lowerBound) to \(gapRange.upperBound).", &errors) {
+            SplashOptionValues.pythonInteger($0).map(gapRange.contains) ?? false
         }
         check(gpuShare, .gpuShare, "Use a whole percent from \(SplashOptionValues.gpuShareRange.lowerBound) to \(SplashOptionValues.gpuShareRange.upperBound).", &errors) {
             SplashOptionValues.pythonInteger($0).map(SplashOptionValues.gpuShareRange.contains) ?? false
@@ -550,6 +567,11 @@ extension ServerConfiguration.Config {
         if strictThinking == .auto || strictThinking == .off, derived.build.supports("--strict-thinking"),
            !derived.build.supportsStrictThinkingValues {
             fail(.strictThinking, "This engine takes the option alone, which holds every request. Update the engine to Splash 1.8.1 or later, or choose Always or Engine default.")
+        }
+
+        if SplashOptionValues.isAutoQueueSize(queueSize), derived.build.supports("--queue-size"),
+           !derived.build.supportsQueueSizeAuto {
+            fail(.queueSize, "This engine takes a number of requests only. Update the engine to Splash 1.9.0 or later, or enter a number such as 32.")
         }
 
         if SplashOptionValues.isImmediateShutdown(shutdownTimeout), derived.build.supports("--shutdown-timeout"),
@@ -673,6 +695,7 @@ extension ServerConfiguration.Config {
         add(.queueSize, "--queue-size", when: hasText(queueSize))
         add(.maxConcurrentRequests, "--max-concurrent-requests", when: hasText(maxConcurrentRequests))
         add(.decodeShare, "--decode-share", when: hasText(decodeShare))
+        add(.decodeGap, "--decode-gap", when: hasText(decodeGap))
         add(.gpuShare, "--gpu-share", when: hasText(gpuShare))
         add(.verifyRows, "--verify-rows", when: verifyRows != .standard)
         add(.allowIdleSleep, "--allow-idle-sleep", when: allowIdleSleep)

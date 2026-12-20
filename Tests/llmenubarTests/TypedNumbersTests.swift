@@ -145,6 +145,21 @@ final class TypedNumbersTests: XCTestCase {
         }
     }
 
+    func testThePromptStepTimeTakesNoFraction() {
+        let saved = ServerConfiguration.Config()
+        for (locale, typed) in [(dot, ["0.5", "1.5"]), (comma, ["0,5", "250,5"])] {
+            for text in typed {
+                var draft = saved
+                draft.decodeGap = text
+                let candidate = draft.readingTypedNumbers(since: saved, locale: locale).normalized()
+                XCTAssertNotNil(candidate.validationErrors()[.decodeGap], "\(text) in \(locale.identifier)")
+            }
+        }
+        var draft = saved
+        draft.decodeGap = "1,000"
+        XCTAssertEqual(draft.readingTypedNumbers(since: saved, locale: dot).decodeGap, "1000")
+    }
+
     func testOnlyWhatWasTypedSinceTheSaveIsRead() {
         var saved = ServerConfiguration.Config()
         saved.decodeShare = "1.125"

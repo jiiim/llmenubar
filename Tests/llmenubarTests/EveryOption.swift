@@ -52,6 +52,7 @@ enum EveryOption {
             config.queueSize = "4"
             config.maxConcurrentRequests = "2"
             config.decodeShare = "0.5"
+            config.decodeGap = "250"
             config.samplingTemperature = "0.7"
             config.samplingTopP = "0.9"
             config.samplingTopK = "40"

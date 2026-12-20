@@ -317,10 +317,15 @@ enum ModelCache {
     }
 
     /// Tensor name prefixes belonging to an MLX vision tower (Splash's
-    /// `kCheckpointPrefixes`, which added `visual.` in 1.8.1; before, the
-    /// installer's `upstream.VISION_TOWER` lacked it), omitted when serving
+    /// `kCheckpointPrefixes`, which added `visual.` in 1.8.1 and, in 1.9.0,
+    /// the adapter and the projection into the text model that Muse Glimmer's
+    /// checkpoints keep beside the tower; before, the installer's
+    /// `upstream.VISION_TOWER` lacked them), omitted when serving
     /// `--language-only`.
-    private static let visionTowerPrefixes = ["vision_tower.", "model.visual.", "model.vision_tower.", "visual."]
+    private static let visionTowerPrefixes = [
+        "vision_tower.", "model.visual.", "model.vision_tower.", "visual.",
+        "model.vision_adapter.", "model.vision_projection.", "vision_adapter.", "vision_projection.",
+    ]
 
     /// Whether an MLX snapshot supplies an image processor configuration
     /// (`preprocessor_config.json`, or `processor_config.json` containing an

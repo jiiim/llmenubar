@@ -54,6 +54,20 @@ final class SplashEndpointsTests: XCTestCase {
         XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576"))
     }
 
+    func testTheContextNoteNamesTheMillionTokenWindowOfMuseGlimmer() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"
+        let note = NativeContextWindow.note(for: config)
+        XCTAssertTrue(note.contains("1,048,576 tokens (1024K)"), note)
+        XCTAssertFalse(note.contains("262,144"), note)
+        XCTAssertFalse(note.contains("YaRN"), note)
+        XCTAssertFalse(note.contains("1,010,000"), note)
+
+        config.modelSource = .local
+        config.modelPath = "/models/Muse-Glimmer-1.5-30B-Q8_0.gguf"
+        XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576 tokens (1024K)"))
+    }
+
     func testTheContextNoteNamesTheMillionTokenWindowOfQwen4() {
         var config = ServerConfiguration.Config()
         config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
@@ -141,6 +155,11 @@ final class SplashEndpointsTests: XCTestCase {
             NativeContextWindow.inklingTokens,
             SplashOptionValues.maximumContextTokens,
             "Inkling-2-Mini's native window matches the 1024K CLI ceiling"
+        )
+        XCTAssertEqual(
+            NativeContextWindow.museGlimmerTokens,
+            SplashOptionValues.maximumContextTokens,
+            "Muse Glimmer's native window matches the 1024K CLI ceiling"
         )
         XCTAssertEqual(
             NativeContextWindow.inklingServedTokens,

@@ -145,7 +145,8 @@ extension ModelStorageReport {
         offlineChecksMatch: Bool,
         installedSelection: SplashInstallation.Selection?,
         installedBases: [SplashInstallation.Base] = [],
-        tableRule: SharedTableRule = .bf16First
+        tableRule: SharedTableRule = .bf16First,
+        records: AssemblyRecords = .withoutChangeTime
     ) -> ModelStorageReport {
         guard offlineChecksMatch else {
             return ModelStorageReport(location: location, freeBytes: nil, outcome: .unknown)
@@ -153,8 +154,8 @@ extension ModelStorageReport {
         let free = ModelCache.freeBytes(at: location.path)
         let installationLink = installedSelection?.linkPath()
         // A model served as installed for a local draft or a LoRA adapter.
-        let installed = installationLink.map(SplashInstallation.hasVerifiedAssembly(at:)) == true
-            || installedBases.contains { $0.hasVerifiedAssembly() }
+        let installed = installationLink.map { SplashInstallation.hasVerifiedAssembly(at: $0, records: records) } == true
+            || installedBases.contains { $0.hasVerifiedAssembly(records: records) }
         let present: Bool
         switch subject {
         case .loopAdapter:
@@ -201,6 +202,8 @@ struct ModelDownloadStatusView: View {
     var installedBases: [SplashInstallation.Base] = []
     /// How the selected engine chooses a shared n-gram table.
     var tableRule: SharedTableRule = .bf16First
+    /// What the selected engine's file records hold.
+    var records: AssemblyRecords = .withoutChangeTime
 
     @State private var result: ModelStorageResult?
 
@@ -216,7 +219,8 @@ struct ModelDownloadStatusView: View {
             installedSelection: offline ? (checkOffline ? installedSelection : nil)
                 : (subject == .model ? installedSelection : nil),
             installedBases: offline && checkOffline && subject == .model ? installedBases : [],
-            tableRule: tableRule
+            tableRule: tableRule,
+            records: records
         )
     }
 
@@ -253,6 +257,7 @@ struct ModelDownloadStatusView: View {
                 let installedSelection = check.installedSelection
                 let installedBases = check.installedBases
                 let tableRule = check.tableRule
+                let records = check.records
                 let location = check.location
                 report = await Task.detached(priority: .utility) {
                     ModelStorageReport.assessOffline(
@@ -264,7 +269,8 @@ struct ModelDownloadStatusView: View {
                         offlineChecksMatch: offlineChecksMatch,
                         installedSelection: installedSelection,
                         installedBases: installedBases,
-                        tableRule: tableRule
+                        tableRule: tableRule,
+                        records: records
                     )
                 }.value
             } else {
@@ -282,7 +288,7 @@ struct ModelDownloadStatusView: View {
                     report = await ModelStorageReport.assess(
                         model: model, languageOnly: languageOnly, location: check.location,
                         revision: revision, token: token, installationLink: link,
-                        tableRule: check.tableRule
+                        tableRule: check.tableRule, records: check.records
                     )
                 }
             }

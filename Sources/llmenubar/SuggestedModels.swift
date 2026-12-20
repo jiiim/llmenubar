@@ -68,8 +68,8 @@ struct SuggestedQuant: Equatable, Identifiable, Sendable {
 /// Models offered by name on the setup window and the Model pane, each with
 /// every quantization its repository has.
 ///
-/// The list is short on purpose: the Qwen and Inkling models Splash serves
-/// best, as Unsloth's GGUFs, and Prism ML's ternary Bonsai models. Anything
+/// The list is short on purpose: the Qwen, Inkling and Muse Glimmer models
+/// Splash serves best, as Unsloth's GGUFs, and Prism ML's ternary Bonsai models. Anything
 /// else is typed in.
 struct SuggestedModel: Equatable, Identifiable, Sendable {
     let name: String
@@ -97,17 +97,20 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
     static let dense27B = "Qwen3.8 27B"
     static let qwen4 = "Qwen4-35B-A3B"
     static let inklingMini = "Inkling-2-Mini"
+    static let museGlimmer = "Muse-Glimmer-1.5-30B"
     static let bonsai25 = "Ternary Bonsai 2.5 27B"
     static let bonsai2 = "Ternary Bonsai 2 27B"
     /// Splash 1.7.2 added Inkling-2-Mini.
     static let inklingRelease = SplashVersion(1, 7, 2)
+    /// Splash 1.9.0 added Muse Glimmer 1.5.
+    static let museGlimmerRelease = SplashVersion(1, 9, 0)
     /// Splash 1.7.6 added Qwen4-35B-A3B.
     static let qwen4Release = SplashVersion(1, 7, 6)
     /// Splash 1.7.5 added Ternary Bonsai 2.5.
     static let bonsai25Release = SplashVersion(1, 7, 5)
 
     // Largest model first. Every quantized GGUF of each repository, read from
-    // Hugging Face on 2026-12-07. Splash before 1.8.1 refuses a GGUF that is
+    // Hugging Face on 2026-12-07 (Muse Glimmer's on 2026-12-19). Splash before 1.8.1 refuses a GGUF that is
     // mostly unquantized, so BF16 is left out, and of Bonsai's packings it
     // serves PQ2_0 alone.
     static let all: [SuggestedModel] = [
@@ -137,6 +140,13 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
             .init("UD-IQ3_XXS", 10.18), .init("UD-Q2_K_XL", 9.27), .init("UD-IQ2_S", 7.84),
             .init("UD-IQ2_XS", 7.10), .init("UD-IQ2_XXS", 6.71), .init("UD-IQ1_M", 6.27),
             .init("UD-IQ1_S", 5.77),
+        ]),
+        .init(name: museGlimmer, repository: "unsloth/Muse-Glimmer-1.5-30B-GGUF", minimumSplash: museGlimmerRelease, quants: [
+            .init("Q8_0", 27.58), .init("UD-Q6_K_XL", 24.44), .init("UD-Q5_K_XL", 20.28),
+            .init("UD-Q5_K_L", 18.41), .init("UD-Q5_K_M", 17.88), .init("UD-Q4_K_XL", 14.61),
+            .init("UD-IQ4_XS", 14.60), .init("UD-Q3_K_XL", 13.15), .init("UD-IQ3_M", 12.44),
+            .init("UD-IQ3_XXS", 12.22), .init("UD-Q2_K_XL", 11.59), .init("UD-IQ2_M", 11.41),
+            .init("UD-IQ2_XS", 10.72), .init("UD-IQ2_XXS", 10.00),
         ]),
         .init(name: inklingMini, repository: "unsloth/Inkling-2-Mini-GGUF", minimumSplash: inklingRelease, quants: [
             .init("UD-Q8_K_XL", 21.30), .init("UD-Q4_K_XL", 16.42), .init("UD-Q4_K_M", 15.47),

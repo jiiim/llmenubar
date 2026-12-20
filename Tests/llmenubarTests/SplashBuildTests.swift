@@ -199,6 +199,113 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.8.2"), serveFlags: []).offlineChecksMatch)
     }
 
+    /// The part of Splash 1.9.0's help that states a limit.
+    private static let help190 = """
+    usage: splash serve [-h] --model OWNER/REPO[:VARIANT]
+                        [--max-concurrent-requests REQUESTS]
+                        [--decode-share SHARE] [--decode-gap MS]
+                        [--gpu-share PERCENT]
+
+    requests:
+      --queue-size REQUESTS
+                            requests admitted at once, running or waiting, at
+                            least --max-concurrent-requests; more get 503
+                            (default: auto, twice --max-concurrent-requests and at
+                            least 32)
+      --max-concurrent-requests REQUESTS
+                            requests the engine runs at once, 1 to 64; more let
+                            more clients be answered together, each slower, and
+                            take memory for their states and arenas: where that
+                            streams more of the weights or leaves less context
+                            than four would, the start logs both, and /status
+                            reports four's context; for 32 or more, --state-format
+                            bf16 lets memory run more of them (default: 4)
+      --decode-share SHARE  decode time owed per unit of prefill time while other
+                            requests decode: higher keeps their output faster
+                            (default: 0.5; 0 alternates one command each)
+      --decode-gap MS       the longest a prompt's prefill runs at once while
+                            other requests decode, in milliseconds from 1 to
+                            30000: their wait between tokens stays within about it
+                            and one decode cycle (default: 500)
+      --gpu-share PERCENT   the share of the time the engine keeps the GPU at
+                            work, 50 to 100: below 100 each command owes a pause
+    """
+
+    func testTheLimitsTheHelpStatesAreRead() {
+        XCTAssertEqual(
+            SplashBuild.parseServeRanges(fromHelp: Self.help190),
+            ["--max-concurrent-requests": 1...64, "--decode-gap": 1...30_000]
+        )
+        let eight = """
+          --max-concurrent-requests REQUESTS
+                                requests the engine runs at once, 1 to 8; more let
+          --decode-gap MS       the longest a prompt's prefill runs at once, in milliseconds from 1 to
+                                30000: their wait
+        """
+        XCTAssertEqual(
+            SplashBuild.parseServeRanges(fromHelp: eight),
+            ["--max-concurrent-requests": 1...8, "--decode-gap": 1...30_000]
+        )
+        XCTAssertEqual(SplashBuild.parseServeRanges(fromHelp: "usage: splash serve [--decode-gap MS]"), [:])
+        XCTAssertEqual(SplashBuild.parseServeRanges(fromHelp: ""), [:])
+        XCTAssertEqual(
+            SplashBuild.parseServeRanges(
+                fromHelp: "  --decode-gap MS       the wait\n                        --max-memory is separate, from 1 to 30000\n"),
+            ["--decode-gap": 1...30_000],
+            "a wrapped line that starts like an option does not end the description"
+        )
+        XCTAssertEqual(
+            SplashBuild.parseServeRanges(fromHelp: "  --decode-gap MS\n   from 9 to 3\n"), [:],
+            "a range that runs backwards is no range"
+        )
+    }
+
+    func testAnEnginesLimitsComeFromItsHelpThenItsRelease() {
+        func build(_ version: String, ranges: [String: ClosedRange<Int>] = [:]) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model"], serveRanges: ranges)
+        }
+        XCTAssertEqual(build("1.8.2").concurrentRequestRange, 1...8)
+        XCTAssertEqual(build("1.8.1-12-gabcdef0").concurrentRequestRange, 1...8)
+        XCTAssertEqual(build("1.9.0").concurrentRequestRange, 1...64)
+        XCTAssertEqual(build("source checkout").concurrentRequestRange, 1...64, "a release not known is left to Splash")
+        XCTAssertEqual(SplashBuild.unknown.concurrentRequestRange, 1...64)
+        XCTAssertEqual(
+            build("1.8.2", ranges: ["--max-concurrent-requests": 1...16]).concurrentRequestRange, 1...16,
+            "the help decides over the release number"
+        )
+        XCTAssertEqual(build("1.9.0").decodeGapRange, 1...30_000)
+        XCTAssertEqual(build("1.9.0", ranges: ["--decode-gap": 1...2_000]).decodeGapRange, 1...2_000)
+    }
+
+    func testAutoForTheRequestQueueComesWithSplash190() {
+        func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--queue-size"])
+        }
+        XCTAssertFalse(build("1.8.2").supportsQueueSizeAuto)
+        XCTAssertFalse(build("1.8.2-5-gabcdef0").supportsQueueSizeAuto, "a build before the release")
+        XCTAssertTrue(build("1.9.0").supportsQueueSizeAuto)
+        XCTAssertTrue(build("source checkout").supportsQueueSizeAuto, "a release not known is left to Splash")
+        XCTAssertTrue(SplashBuild.unknown.supportsQueueSizeAuto)
+        XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.0"), serveFlags: []).offlineChecksMatch)
+        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: []).offlineChecksMatch)
+    }
+
+    func testInspectingASplashReadsTheLimitsOfItsHelp() throws {
+        let path = try makeExecutable("""
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then echo "Splash 1.9.0"; exit 0; fi
+        if [ "$1" = "serve" ] && [ "$2" = "--help" ]; then
+            echo "  --max-concurrent-requests REQUESTS"
+            echo "                        requests the engine runs at once, 1 to 64; more let"
+            echo "  --decode-gap MS       in milliseconds from 1 to 30000: their wait"
+            exit 0
+        fi
+        exit 2
+        """)
+        let build = SplashBuild.inspecting(path: path)
+        XCTAssertEqual(build.serveRanges, ["--max-concurrent-requests": 1...64, "--decode-gap": 1...30_000])
+    }
+
     func testSupportsGivesTheBenefitOfTheDoubtOnlyWithoutKnowledge() {
         XCTAssertTrue(SplashBuild.unknown.supports("--anything"))
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.5.0"), serveFlags: []).supports("--anything"))

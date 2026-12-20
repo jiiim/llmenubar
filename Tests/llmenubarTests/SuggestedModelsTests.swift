@@ -21,7 +21,11 @@ final class SuggestedModelsTests: XCTestCase {
         let flash = SuggestedModel.flashNext, qwen4 = SuggestedModel.qwen4
         let dense = SuggestedModel.dense27B, inkling = SuggestedModel.inklingMini
         let bonsai25 = SuggestedModel.bonsai25, bonsai2 = SuggestedModel.bonsai2
-        for version in ["1.7.6", "1.7.8", "1.7.6-2-g705ad7ac", "1.10.0", "2.0.0"] {
+        let muse = SuggestedModel.museGlimmer
+        for version in ["1.9.0", "1.9.0-2-g705ad7ac", "1.10.0", "2.0.0"] {
+            XCTAssertEqual(names(build(version)), [flash, qwen4, dense, muse, inkling, bonsai25, bonsai2], version)
+        }
+        for version in ["1.7.6", "1.7.8", "1.7.6-2-g705ad7ac", "1.8.2", "1.8.2-5-g705ad7ac"] {
             XCTAssertEqual(names(build(version)), [flash, qwen4, dense, inkling, bonsai25, bonsai2], version)
         }
         for version in ["1.7.5", "1.7.5-9-g705ad7ac"] {
@@ -46,6 +50,7 @@ final class SuggestedModelsTests: XCTestCase {
             "Qwen3.8 Flash Next (64–192 GB)",
             "Qwen4-35B-A3B (32–64 GB)",
             "Qwen3.8 27B (24–64 GB)",
+            "Muse-Glimmer-1.5-30B (32–48 GB)",
             "Inkling-2-Mini (24–48 GB)",
             "Ternary Bonsai 2.5 27B (24 GB)",
             "Ternary Bonsai 2 27B (24 GB)",
@@ -53,7 +58,7 @@ final class SuggestedModelsTests: XCTestCase {
     }
 
     func testEveryQuantOfEachRepositoryIsListedOnce() {
-        XCTAssertEqual(SuggestedModel.all.map(\.quants.count), [12, 22, 25, 10, 1, 1])
+        XCTAssertEqual(SuggestedModel.all.map(\.quants.count), [12, 22, 25, 14, 10, 1, 1])
         for model in SuggestedModel.all {
             XCTAssertEqual(Set(model.quants.map(\.variant)).count, model.quants.count, model.name)
             XCTAssertEqual(model.quants.map(\.heldGiB), model.quants.map(\.heldGiB).sorted(by: >), model.name)

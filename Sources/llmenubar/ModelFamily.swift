@@ -25,6 +25,12 @@ enum ModelFamily {
         name(of: config, localIdentity: localIdentity)?.contains("inkling") == true
     }
 
+    /// Whether `config` is set to serve a Muse Glimmer model.
+    static func isMuseGlimmer(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
+        guard let name = name(of: config, localIdentity: localIdentity) else { return false }
+        return isMuseGlimmerName(name)
+    }
+
     /// Whether `config` is set to serve a Qwen4 model.
     static func isQwen4(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
         guard let name = name(of: config, localIdentity: localIdentity) else { return false }
@@ -68,8 +74,8 @@ enum ModelFamily {
     /// `--language-only` is off (`install/families.py` + `install/upstream.py`):
     /// - `required`: Qwen families (`vision=True, text_fallback=False`) require
     ///   both vision shards and an image processor configuration.
-    /// - `optional`: Flint (`vision=False`) and Inkling (`text_fallback=True`)
-    ///   serve text even when vision shards or processor files are absent.
+    /// - `optional`: Flint (`vision=False`), Inkling and Muse Glimmer
+    ///   (`text_fallback=True`) serve text even when vision shards or processor files are absent.
     /// - `unknown`: neither `config.json` nor the repository name identifies a
     ///   known Splash family.
     enum MLXVisionRequirement: Equatable, Sendable {
@@ -95,7 +101,7 @@ enum ModelFamily {
                 case "qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text",
                      "qwen4_exp", "qwen4_exp_text", "qwen4_moe", "qwen4_moe_text":
                     return .required
-                case "flint", "inkling2_loop", "inkling2_loop_text":
+                case "flint", "inkling2_loop", "inkling2_loop_text", "muse_glimmer", "muse_glimmer_text":
                     return .optional
                 default:
                     break
@@ -111,10 +117,15 @@ enum ModelFamily {
             return .required
         }
         if name.contains("inkling")
+            || isMuseGlimmerName(name)
             || name.range(of: #"(?:^|[^a-z0-9])flint(?:$|[^a-z0-9])"#, options: .regularExpression) != nil {
             return .optional
         }
         return .unknown
+    }
+
+    private static func isMuseGlimmerName(_ name: String) -> Bool {
+        name.contains("muse-glimmer") || name.contains("muse_glimmer") || name.contains("museglimmer")
     }
 
     private static func isQwen4Name(_ name: String) -> Bool {
@@ -125,12 +136,13 @@ enum ModelFamily {
     }
 
     /// Whether `name` clearly identifies one of Splash's non-looping families
-    /// (Qwen3.x, Qwen4Exp / Flash-Next, Ornith, Inkling, Flint, and Ternary Bonsai,
-    /// whose GGUFs are `qwen35` and so the Qwen3.8-27B family).
+    /// (Qwen3.x, Qwen4Exp / Flash-Next, Ornith, Inkling, Flint, Muse Glimmer, and
+    /// Ternary Bonsai, whose GGUFs are `qwen35` and so the Qwen3.8-27B family).
     private static func isKnownNonQwen4Name(_ name: String) -> Bool {
         name.contains("qwen3")
             || name.contains("inkling")
             || name.contains("bonsai")
+            || isMuseGlimmerName(name)
             || name.range(of: #"qwen4[-_ ]?exp"#, options: .regularExpression) != nil
             || name.range(of: #"(?:^|[^a-z0-9])flint(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
             || name.range(of: #"(?:^|[^a-z0-9])ornith(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
@@ -162,7 +174,7 @@ enum ModelFamily {
            let names = try? manager.contentsOfDirectory(atPath: expanded) {
             let shard = names.sorted().first { name in
                 let lowercased = name.lowercased()
-                return lowercased.hasSuffix(".gguf") && !lowercased.contains("mmproj")
+                return lowercased.hasSuffix(".gguf") && !lowercased.contains("mmproj") && !lowercased.hasPrefix("dflash")
             }
             if let shard { return key(localPath: shard) }
             if let configuration = manager.contents(atPath: (expanded as NSString).appendingPathComponent("config.json")),

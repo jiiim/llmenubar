@@ -253,6 +253,17 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(older.gpuShare, "")
     }
 
+    func testThePromptStepTimeIsSavedAndLoaded() throws {
+        var config = ServerConfiguration.Config()
+        config.decodeGap = " 250 "
+        let normalized = config.normalized()
+        XCTAssertEqual(normalized.decodeGap, "250")
+        let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(normalized))
+        XCTAssertEqual(decoded, normalized)
+        let older = try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8))
+        XCTAssertEqual(older.decodeGap, "", "a saved configuration without the option reads as default")
+    }
+
     func testATildeThatNamesNoHomeIsNotTakenForADraftFolder() {
         var config = ServerConfiguration.Config()
         config.draftModel = "~owner/draft"

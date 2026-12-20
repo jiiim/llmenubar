@@ -130,6 +130,7 @@ enum SplashCommand {
         valued("--queue-size", config.queueSize, into: &args)
         valued("--max-concurrent-requests", config.maxConcurrentRequests, into: &args)
         valued("--decode-share", config.decodeShare, into: &args)
+        valued("--decode-gap", config.decodeGap, into: &args)
         valued("--gpu-share", config.gpuShare, into: &args)
         if let rows = config.verifyRows.argument { args += ["--verify-rows", rows] }
         if config.allowIdleSleep { args.append("--allow-idle-sleep") }

@@ -180,7 +180,7 @@ extension ServerConfiguration.Config {
                               \.maxCacheDisk, \.maxCacheDiskWrites, \.maxRequestSize]
         read(sizes) { !$0.isEmpty }
         read([\.maxContext, \.cacheHistorySpacing, \.thinkingTokenBudget, \.maxImagePixels, \.queueSize,
-              \.maxConcurrentRequests, \.gpuShare, \.samplingTopK]) { _ in false }
+              \.maxConcurrentRequests, \.decodeGap, \.gpuShare, \.samplingTopK]) { _ in false }
         read([\.idleRelease, \.requestTimeout, \.shutdownTimeout, \.decodeShare, \.samplingTemperature, \.samplingTopP,
               \.samplingMinP, \.samplingPresencePenalty, \.samplingFrequencyPenalty,
               \.samplingRepetitionPenalty]) { _ in true }

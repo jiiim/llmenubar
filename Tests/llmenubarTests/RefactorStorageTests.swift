@@ -220,11 +220,63 @@ final class RefactorStorageTests: XCTestCase {
         try FileManager.default.createDirectory(at: linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: linkURL.path, withDestinationPath: assembly.path)
 
-        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: linkPath), "assembly itself is damaged")
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: linkPath, records: .withChangeTime), "assembly itself is damaged")
         XCTAssertTrue(
             SplashDerivedState.offlineIssues(for: config, build: readBuild).isEmpty,
             "damaged assembly's recorded source commits still allow offline rebuild from cache"
         )
+    }
+
+    /// An installation Splash 1.9.0 built records no change time, and Splash
+    /// 1.8.2 discards such a record: the app approves an offline start from it
+    /// for the one engine and not for the other.
+    func testAnInstalledModelCountsOfflineByTheRecordsOfTheEnginesRelease() throws {
+        let root = URL(fileURLWithPath: "/tmp/llmenubar-records-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent("cache")
+        let splashData = root.appendingPathComponent("splash-data")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let blob = root.appendingPathComponent("blob")
+        try Data("weights".utf8).write(to: blob)
+        var config = ServerConfiguration.Config()
+        config.splashPath = TestHost.splashPath
+        config.modelSource = .huggingFace
+        config.huggingFaceModel = "o/r:Q4"
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        config.offline = true
+        let linkURL = URL(fileURLWithPath: try XCTUnwrap(SplashInstallation.selection(for: config, process: [:])?.linkPath()))
+
+        let assembly = root.appendingPathComponent("assembly")
+        try FileManager.default.createDirectory(at: assembly.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: assembly.appendingPathComponent("target/M.gguf").path, withDestinationPath: blob.path)
+        try FileManager.default.createDirectory(at: linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: linkURL.path, withDestinationPath: assembly.path)
+        var recorded = stat()
+        XCTAssertEqual(stat(blob.path, &recorded), 0)
+        func nanoseconds(_ time: timespec) -> Int64 { Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec) }
+        func write(changeTime: Bool) throws {
+            let entry = "{\"path\": \"\(blob.path)\", \"bytes\": \(recorded.st_size), "
+                + "\"mtime_ns\": \(nanoseconds(recorded.st_mtimespec)), "
+                + (changeTime ? "\"ctime_ns\": \(nanoseconds(recorded.st_ctimespec)), " : "")
+                + "\"digest\": \"\(String(repeating: "b", count: 40))\"}"
+            try Data(splashRecordJSON(files: "{\"target/M.gguf\": \(entry)}").utf8)
+                .write(to: assembly.appendingPathComponent("model.json"))
+        }
+        func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--port", "--host"])
+        }
+
+        try write(changeTime: false)
+        XCTAssertTrue(SplashDerivedState.offlineIssues(for: config, build: build("1.9.0")).isEmpty, "1.9.0 builds no change time")
+        XCTAssertEqual(
+            Set(SplashDerivedState.offlineIssues(for: config, build: build("1.8.2")).keys), [.huggingFaceModel],
+            "1.8.2 discards a record without one")
+
+        try write(changeTime: true)
+        XCTAssertTrue(SplashDerivedState.offlineIssues(for: config, build: build("1.8.2")).isEmpty, "1.8.2 builds a change time")
+        XCTAssertTrue(SplashDerivedState.offlineIssues(for: config, build: build("1.9.0")).isEmpty, "1.9.0 reads and ignores it")
     }
 
     func testSplashDataDirectoryChangesTriggerDerivedRefreshWithoutTouchingOtherVars() {

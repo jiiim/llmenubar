@@ -71,11 +71,12 @@ enum HubModelFiles {
     }
 
     /// A file published beside a model, which Splash never fetches: an MTP
-    /// head (`mtp-*.gguf`) or an importance matrix (`imatrix*.gguf`,
-    /// `*-imatrix.gguf`, `*.imatrix.gguf`).
+    /// head (`mtp-*.gguf`), a DFlash draft (`dflash-*.gguf`, from Splash
+    /// 1.9.0) or an importance matrix (`imatrix*.gguf`, `*-imatrix.gguf`,
+    /// `*.imatrix.gguf`).
     private static func isCompanion(_ file: HubFile) -> Bool {
         let stem = ((file.name as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
-        return stem.hasPrefix("mtp-") || stem.hasPrefix("imatrix")
+        return stem.hasPrefix("mtp-") || stem.hasPrefix("dflash-") || stem.hasPrefix("imatrix")
             || stem.hasSuffix(".imatrix") || stem.hasSuffix("-imatrix")
     }
 
@@ -504,7 +505,8 @@ struct ModelStorageReport: Equatable, Sendable {
         resolvedCommit: String? = nil,
         token: String = "",
         installationLink: String? = nil,
-        tableRule: SharedTableRule = .bf16First
+        tableRule: SharedTableRule = .bf16First,
+        records: AssemblyRecords = .withoutChangeTime
     ) async -> ModelStorageReport {
         let free = ModelCache.freeBytes(at: location.path)
         guard let parsed = HubModelFiles.parse(model) else {
@@ -524,7 +526,8 @@ struct ModelStorageReport: Equatable, Sendable {
         // choose now: nothing else is fetched for it.
         var selectable = files
         if tableRule == .bf16First, let installationLink,
-           let kept = SplashInstallation.keptTable(at: installationLink, among: HubModelFiles.sharedTableNames(in: files)) {
+           let kept = SplashInstallation.keptTable(
+            at: installationLink, among: HubModelFiles.sharedTableNames(in: files), records: records) {
             selectable = HubModelFiles.keeping(table: kept, in: files)
         }
         let needed = HubModelFiles.needed(
@@ -682,6 +685,8 @@ struct ModelStorageCheck: Hashable {
     var installedBases: [SplashInstallation.Base] = []
     /// How the selected engine chooses a shared n-gram table.
     var tableRule: SharedTableRule = .bf16First
+    /// What the selected engine's file records hold.
+    var records: AssemblyRecords = .withoutChangeTime
 }
 
 struct ModelStorageResult {

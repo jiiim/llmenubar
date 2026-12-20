@@ -7,6 +7,18 @@ import Foundation
 
 // MARK: - Splash installed assemblies
 
+/// What a file record in an assembly's `model.json` holds, which the Splash
+/// release decides (`install/assembly.py`).
+enum AssemblyRecords: Equatable, Sendable {
+    /// Splash 1.7.8 through 1.8.2: a change time beside the modification
+    /// time, and verifying compares both.
+    case withChangeTime
+    /// Splash 1.9.0 and later: no change time. Its reading drops the one an
+    /// earlier release recorded (`FORMER_FILE_KEYS`) and compares the
+    /// modification time alone.
+    case withoutChangeTime
+}
+
 /// Models Splash has already prepared as verified assemblies under its models
 /// directory (`SPLASH_DATA_DIR/models`, a source checkout's `install/models`, or
 /// `~/Library/Application Support/Splash/models`). Offline starts reuse an
@@ -47,9 +59,11 @@ enum SplashInstallation {
         /// Whether this selection has a verified Splash assembly on disk,
         /// leaving out the files under `skipping`. Touches the disk; call off
         /// the main thread.
-        func hasVerifiedAssembly(skipping prefixes: [String] = [], home: String = NSHomeDirectory()) -> Bool {
+        func hasVerifiedAssembly(
+            records: AssemblyRecords, skipping prefixes: [String] = [], home: String = NSHomeDirectory()
+        ) -> Bool {
             guard let linkPath = linkPath(home: home) else { return false }
-            return SplashInstallation.hasVerifiedAssembly(at: linkPath, skipping: prefixes)
+            return SplashInstallation.hasVerifiedAssembly(at: linkPath, records: records, skipping: prefixes)
         }
     }
 
@@ -135,7 +149,9 @@ enum SplashInstallation {
         let skipping: [String]
 
         /// Touches the disk; call off the main thread.
-        func hasVerifiedAssembly() -> Bool { selection.hasVerifiedAssembly(skipping: skipping) }
+        func hasVerifiedAssembly(records: AssemblyRecords) -> Bool {
+            selection.hasVerifiedAssembly(records: records, skipping: skipping)
+        }
     }
 
     /// The installed Hub selections Splash 1.8.1 starts offline from when the
@@ -366,12 +382,12 @@ enum SplashInstallation {
     /// choice is (`install/upstream.py:_keeping_table`), read from the record
     /// whether or not the assembly still verifies. A record Splash would
     /// discard (`isWellFormedRecord`) keeps nothing.
-    static func keptTable(at installationLink: String, among tables: [String]) -> String? {
+    static func keptTable(at installationLink: String, among tables: [String], records: AssemblyRecords) -> String? {
         let manifestPath = (installationLink as NSString).appendingPathComponent("model.json")
         guard !tables.isEmpty,
               let data = FileManager.default.contents(atPath: manifestPath),
               let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              isWellFormedRecord(record),
+              isWellFormedRecord(record, records: records),
               let files = record["files"] as? [String: Any]
         else { return nil }
         for name in files.keys.sorted() where name.hasPrefix("target/") {
@@ -385,7 +401,7 @@ enum SplashInstallation {
 
     /// Whether `record`, a parsed `model.json`, is of the shape Splash builds
     /// (`install/assembly.py:_well_formed`); Splash discards any other.
-    static func isWellFormedRecord(_ record: [String: Any]) -> Bool {
+    static func isWellFormedRecord(_ record: [String: Any], records: AssemblyRecords) -> Bool {
         func isInt(_ value: Any?) -> Bool {
             guard let number = value as? NSNumber else { return false }
             return CFGetTypeID(number) != CFBooleanGetTypeID() && CFNumberIsFloatType(number) == false
@@ -433,9 +449,11 @@ enum SplashInstallation {
         }
         for (name, entry) in files {
             guard isSafePath(name), let entry = entry as? [String: Any],
-                  Set(entry.keys) == ["path", "bytes", "mtime_ns", "ctime_ns", "digest"],
+                  Set(entry.keys).subtracting(records == .withoutChangeTime ? ["ctime_ns"] : [])
+                      == Set(["path", "bytes", "mtime_ns", "digest"] + (records == .withChangeTime ? ["ctime_ns"] : [])),
                   entry["path"] is String,
-                  isInt(entry["bytes"]), isInt(entry["mtime_ns"]), isInt(entry["ctime_ns"]),
+                  isInt(entry["bytes"]), isInt(entry["mtime_ns"]),
+                  records == .withoutChangeTime || isInt(entry["ctime_ns"]),
                   isHex(entry["digest"], [40, 64])
             else { return false }
         }
@@ -459,18 +477,20 @@ enum SplashInstallation {
 
     /// Whether `link` resolves to a Splash assembly that verifies
     /// (`install/assembly.py:verify`): its `model.json` is well-formed, and each
-    /// assembly path still links the file it records, with the recorded size and
-    /// times. The content digest is not recomputed. The files under `prefixes`
-    /// are left out, as Splash leaves out those a start does not use.
-    static func hasVerifiedAssembly(at link: String) -> Bool {
-        hasVerifiedAssembly(at: link, skipping: [])
+    /// assembly path still links the file it records, with the recorded size
+    /// and times: the change time too before Splash 1.9.0, which records none
+    /// (`records`). The content digest is not recomputed. The files under
+    /// `prefixes` are left out, as Splash leaves out those a start does not
+    /// use.
+    static func hasVerifiedAssembly(at link: String, records: AssemblyRecords) -> Bool {
+        hasVerifiedAssembly(at: link, records: records, skipping: [])
     }
 
-    static func hasVerifiedAssembly(at link: String, skipping prefixes: [String]) -> Bool {
+    static func hasVerifiedAssembly(at link: String, records: AssemblyRecords, skipping prefixes: [String]) -> Bool {
         let manifestPath = (link as NSString).appendingPathComponent("model.json")
         guard let data = FileManager.default.contents(atPath: manifestPath),
               let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              isWellFormedRecord(record),
+              isWellFormedRecord(record, records: records),
               let files = record["files"] as? [String: [String: Any]],
               !files.isEmpty
         else { return false }
@@ -489,7 +509,8 @@ enum SplashInstallation {
             guard stat(linkPath, &fileStat) == 0,
                   Int64(fileStat.st_size) == (entry["bytes"] as? NSNumber)?.int64Value,
                   nanoseconds(fileStat.st_mtimespec) == (entry["mtime_ns"] as? NSNumber)?.int64Value,
-                  nanoseconds(fileStat.st_ctimespec) == (entry["ctime_ns"] as? NSNumber)?.int64Value
+                  records == .withoutChangeTime
+                      || nanoseconds(fileStat.st_ctimespec) == (entry["ctime_ns"] as? NSNumber)?.int64Value
             else { return false }
         }
         return true

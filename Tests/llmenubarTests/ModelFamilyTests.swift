@@ -305,6 +305,7 @@ final class ModelFamilyTests: XCTestCase {
         XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M")))
         XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("RecursiveSI/flint-GGUF:Q8_0")))
         XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("incoai/Ornith-1.5-122B-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K")))
         XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("")))
     }
 
@@ -349,6 +350,17 @@ final class ModelFamilyTests: XCTestCase {
             "config.json": #"{"model_type": "qwen4_exp", "architectures": ["Qwen4ExpForConditionalGeneration"]}"#,
         ])
         XCTAssertFalse(ModelFamily.isQwen4(local(flash.path), localIdentity: ModelFamily.identity(ofLocalPath: flash.path)))
+        // Muse Glimmer, by the architecture alone, and by a GGUF beside its draft.
+        let muse = try make("elsewhere/jkl012", files: [
+            "config.json": #"{"architectures": ["MuseGlimmerForConditionalGeneration"]}"#,
+        ])
+        XCTAssertTrue(ModelFamily.isMuseGlimmer(local(muse.path), localIdentity: ModelFamily.identity(ofLocalPath: muse.path)))
+        let museShards = try make("elsewhere/UD-Q4_K_XL", files: [
+            "DFlash-Qwen3.8-27B-Q4_K_M.gguf": "", "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf": "",
+        ])
+        let museIdentity = ModelFamily.identity(ofLocalPath: museShards.path)
+        XCTAssertEqual(museIdentity, "muse-glimmer-1.5-30b", "a draft's GGUF names no family")
+        XCTAssertTrue(ModelFamily.isMuseGlimmer(local(museShards.path), localIdentity: museIdentity))
         let other = try make("elsewhere/def456", files: ["config.json": #"{"model_type": "qwen3_5"}"#])
         XCTAssertFalse(ModelFamily.isQwen4(local(other.path), localIdentity: ModelFamily.identity(ofLocalPath: other.path)))
 

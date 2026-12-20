@@ -206,7 +206,11 @@ enum SplashOptionValues {
 
     static let imagePixelRange = 65_536...4_194_304
 
-    static let concurrentRequestRange = 1...8
+    /// A queue size of `auto`, which Splash 1.9.0 takes in any case and with
+    /// any spaces around it.
+    static func isAutoQueueSize(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "auto"
+    }
 
     /// The share of GPU time `--gpu-share` takes, as a whole percent.
     static let gpuShareRange = 50...100

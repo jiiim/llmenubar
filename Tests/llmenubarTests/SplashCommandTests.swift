@@ -290,6 +290,19 @@ final class SplashCommandTests: XCTestCase {
         XCTAssertFalse(sent())
     }
 
+    func testTheOptionsOfSplash190ReachTheCommand() {
+        var config = base()
+        XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--decode-gap"))
+
+        config.decodeGap = " 250 "
+        config.queueSize = "auto"
+        config.maxConcurrentRequests = "64"
+        let args = SplashCommand.arguments(configuration: config)
+        XCTAssertEqual(args.firstIndex(of: "--decode-gap").map { args[$0 + 1] }, "250")
+        XCTAssertEqual(args.firstIndex(of: "--queue-size").map { args[$0 + 1] }, "auto")
+        XCTAssertEqual(args.firstIndex(of: "--max-concurrent-requests").map { args[$0 + 1] }, "64")
+    }
+
     func testAValueThatStartsWithADashIsJoinedToItsOption() {
         var config = base()
         config.decodeShare = "-0e0"
@@ -368,6 +381,7 @@ final class SplashCommandTests: XCTestCase {
         config.maxConcurrentRequests = "6"
         config.applySampling("temperature = 0.7, top_k=40")
         config.decodeShare = "0.25"
+        config.decodeGap = "250"
         config.verifyRows = .all
         config.allowIdleSleep = true
 
@@ -393,7 +407,7 @@ final class SplashCommandTests: XCTestCase {
                 "--sampling-default", "temperature=0.7", "--sampling-default", "top_k=40",
                 "--max-request-size", "64M", "--max-image-pixels", "1048576",
                 "--request-timeout", "30m", "--shutdown-timeout", "10", "--queue-size", "8", "--max-concurrent-requests", "6",
-                "--decode-share", "0.25",
+                "--decode-share", "0.25", "--decode-gap", "250",
                 "--verify-rows", "all", "--allow-idle-sleep",
             ]
         )

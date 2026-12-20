@@ -160,6 +160,8 @@ final class LiveSplashTests: XCTestCase {
         lora.loraPath = "/tmp/lora"
         var gpuShare = base
         gpuShare.gpuShare = "75"
+        var decodeGap = base
+        decodeGap.decodeGap = "250"
         var hubLoopAdapter = base
         hubLoopAdapter.loopAdapterPath = "owner/repo:mlx/default_t3"
         var socket = base
@@ -192,6 +194,7 @@ final class LiveSplashTests: XCTestCase {
             ("PLE file cache", pleFileCache, "--ple-file-cache", .pleFileCache),
             ("LoRA adapter", lora, "--lora", .loraPath),
             ("GPU share", gpuShare, "--gpu-share", .gpuShare),
+            ("prompt step time", decodeGap, "--decode-gap", .decodeGap),
         ]
         for item in cases {
             let flagged = item.config.validationErrors(derived: derived)[item.field]
@@ -234,7 +237,8 @@ final class LiveSplashTests: XCTestCase {
         base.huggingFaceModel = "owner/does-not-exist:Q4"
         base.offline = true
         base.port = 8_795
-        guard SplashDerivedState.compute(for: base).build.serveFlags.contains("--sampling-default") else {
+        let derived = SplashDerivedState.compute(for: base)
+        guard derived.build.serveFlags.contains("--sampling-default") else {
             throw XCTSkip("this Splash predates the options of 1.7.1")
         }
 
@@ -257,7 +261,9 @@ final class LiveSplashTests: XCTestCase {
                      field: ServerConfiguration.Config.Field) throws {
             var config = base
             edit(&config)
-            let appRefuses = config.validationErrors()[field] != nil
+            // The engine's own limits count: the concurrent requests it takes
+            // run from 1 to 8 before Splash 1.9.0 and to 64 from it.
+            let appRefuses = config.validationErrors(derived: derived)[field] != nil
             let engine = try engineRefuses(config)
             XCTAssertEqual(appRefuses, engine, "\(label): the app refuses \(appRefuses), Splash \(engine)")
             checked += 1
@@ -281,7 +287,7 @@ final class LiveSplashTests: XCTestCase {
             try compare(text, { $0.applySampling(text) }, field: parameter.field)
         }
         let whole = ["0", "1", "4", "8", "9", "x", "2.5", "+3", "03", "４", " 5", "3_0", "1_0", "1e0", "-1"]
-        for text in whole {
+        for text in whole + ["64", "65"] {
             try compare("concurrent \(text)", { $0.maxConcurrentRequests = text }, field: .maxConcurrentRequests)
         }
         for text in ["0", "1", "32", "+3", "１", "1_0", "x", "-1", "1.5"] {
@@ -290,7 +296,7 @@ final class LiveSplashTests: XCTestCase {
         try compare("recalibrate", { $0.recalibrateANE = true }, field: .recalibrateANE)
         try compare("recalibrate with the Neural Engine off", { $0.recalibrateANE = true; $0.disableANE = true },
                     field: .recalibrateANE)
-        XCTAssertEqual(checked, sampling.count + whole.count + 9 + 2)
+        XCTAssertEqual(checked, sampling.count + whole.count + 2 + 9 + 2)
     }
 
     /// Splash accepts every stop grace the app accepts and refuses those past
@@ -632,6 +638,63 @@ final class LiveSplashTests: XCTestCase {
             var config = base
             config.gpuShare = share
             try check("GPU share \(share)", config, field: .gpuShare)
+        }
+    }
+
+    /// Splash 1.9.0's values for `--decode-gap`, `--queue-size` and
+    /// `--max-concurrent-requests`: the app passes exactly the values Splash's
+    /// parser takes, and refuses the ones it refuses, by the limits the
+    /// engine's help states. An engine without `--decode-gap` is skipped.
+    ///
+    ///     LLMENUBAR_LIVE_SPLASH=/path/to/splash swift test \
+    ///         --filter LiveSplashTests/testTheOptionsOfSplash190AreTakenAsTheAppSendsThem
+    func testTheOptionsOfSplash190AreTakenAsTheAppSendsThem() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        var base = ServerConfiguration.Config()
+        base.splashPath = splash
+        base.huggingFaceModel = "owner/Qwen4-35B-A3B-does-not-exist:Q4"
+        base.offline = true
+        base.port = 8_798
+        let derived = SplashDerivedState.compute(for: base)
+        guard derived.build.supports("--decode-gap") else { throw XCTSkip("this Splash predates the options of 1.9.0") }
+        XCTAssertEqual(derived.build.decodeGapRange, 1...30_000, "the help's range")
+        XCTAssertNotNil(derived.build.serveRanges["--max-concurrent-requests"], "the help's range")
+
+        /// Splash's parser refuses a value with `error: argument`; one it takes
+        /// gets on to the model, which does not exist.
+        func parserRefuses(_ config: ServerConfiguration.Config) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher.executable)
+            process.arguments = launcher.leadingArguments + SplashCommand.arguments(configuration: config)
+            process.environment = SplashCommand.launchEnvironment(configuration: config, launcher: launcher)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return output.contains("error: argument")
+        }
+        func check(_ name: String, _ edit: (inout ServerConfiguration.Config) -> Void,
+                   field: ServerConfiguration.Config.Field) throws {
+            var config = base
+            edit(&config)
+            let appRefuses = config.validationErrors(derived: derived)[field] != nil
+            XCTAssertEqual(appRefuses, try parserRefuses(config), name)
+        }
+
+        for gap in ["1", "500", "30000", "0", "30001", "-1", "x", "0.5", "1e3", "+5", "05", "１０", " 250 ", "1_0", "1__0"] {
+            try check("decode gap \(gap)", { $0.decodeGap = gap }, field: .decodeGap)
+        }
+        for size in ["auto", "AUTO", " Auto ", "1", "32", "0", "-1", "x", "1.5", "+3", "1_0", "auto1"] {
+            try check("queue size \(size)", { $0.queueSize = size }, field: .queueSize)
+        }
+        for count in ["1", "8", "9", "32", "64", "65", "0", "x"] {
+            try check("concurrent requests \(count)", { $0.maxConcurrentRequests = count }, field: .maxConcurrentRequests)
         }
     }
 
@@ -980,6 +1043,28 @@ final class LiveSplashTests: XCTestCase {
             ("gguf.py", "e2138c1d0b686f9a97f8b0fa23b56f268bf7e4acb65229dbcd3ae9baa188c9da"),
             ("families.py", "e5678c61509efad966a406d5019af0825bae42641abc7958d82ee4bb61007aaf"),
         ]),
+        // 1.9.0 changed five of the six files (models.py is as it was). Of its
+        // changes, those LLMenuBar mirrors are `assembly._well_formed` and
+        // `verify_files`, whose file records no longer hold a change time
+        // (an earlier release's, left in a record, is ignored), and
+        // `upstream.companion_named`, which leaves a `dflash-*.gguf` out of a
+        // repository's targets. Its Muse Glimmer family (families.py, gguf.py,
+        // and upstream's projector types and Q4_1 weights) is mirrored only
+        // where a checkpoint decides what a start needs: it serves text where
+        // its tower is missing (`text_fallback`, so no GGUF projector is
+        // required), and an MLX checkpoint's `vision_adapter.*` and
+        // `vision_projection.*` count as the tower's (ModelCache). Its hub
+        // changes leave the reads of `_cached_commits`, `snapshot_of`,
+        // `_keeping_table`, `read_projector` for the families the app knows
+        // and `selection_link` as they were.
+        (SplashVersion(1, 9, 0), [
+            ("hub.py", "b6bce2903c32375efa31afc2351f0bb4ccfa080eda01137dcb9303651ef98c91"),
+            ("upstream.py", "0c3f82b10a31cdb91f0a06a468cacc9881722e0fb184bc2d83a6576645390565"),
+            ("assembly.py", "221c69e681e618ec04cc0adf6a3cd3ea4087ef01d9d64d53d086a7b3a060f1a9"),
+            ("models.py", "97121b1597796bf2ab8567fd53feb5ce2f355ab47cf3bee3d798902c91552b5a"),
+            ("gguf.py", "5a8c14119c538ff28483d2c6a103505c172254eff089043744057fea8c697ff3"),
+            ("families.py", "8721753db2907fba1f251fa62460181091c75adffc0c7b4e2f7620653404b39f"),
+        ]),
     ]
 
     /// The files of the newest recorded release not after `version`: a build
@@ -1077,9 +1162,9 @@ final class LiveSplashTests: XCTestCase {
             XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
         }
         let newest = Self.verifiedSplashFingerprints.map(\.release).max()
-        XCTAssertEqual(newest, SplashVersion(1, 8, 2), "the newest recorded release is the newest verified one")
+        XCTAssertEqual(newest, SplashVersion(1, 9, 0), "the newest recorded release is the newest verified one")
         XCTAssertEqual(
-            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 0)).count,
+            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 1)).count,
             Self.verifiedSplashFingerprints.last?.files.count,
             "a later release is held to the newest recorded files"
         )

@@ -257,9 +257,9 @@ final class ModelCacheTests: XCTestCase {
         )
     }
 
-    func testAnMTPHeadAndAnImportanceMatrixAreNotFetched() {
-        let files = ["M-Q8_0.gguf", "mtp-M-Q8_0.gguf", "imatrix-M-Q8_0.gguf", "M-Q8_0-imatrix.gguf",
-                     "M-Q8_0.imatrix.gguf", "mmproj-M-BF16.gguf"]
+    func testAnMTPHeadADraftAndAnImportanceMatrixAreNotFetched() {
+        let files = ["M-Q8_0.gguf", "mtp-M-Q8_0.gguf", "dflash-M-Q8_0.gguf", "DFlash-M-Q8_0.gguf",
+                     "imatrix-M-Q8_0.gguf", "M-Q8_0-imatrix.gguf", "M-Q8_0.imatrix.gguf", "mmproj-M-BF16.gguf"]
         XCTAssertEqual(
             HubModelFiles.needed(from: files.map { HubFile(name: $0, bytes: 1) }, variant: "Q8_0", languageOnly: false)
                 .map(\.name),
@@ -545,6 +545,60 @@ final class ModelCacheTests: XCTestCase {
 
         try place("o/single-qwen4", file: "model.safetensors", data: makeSafetensors(tensors: ["model.embed_tokens.weight", "model.visual.patch_embed.weight"]))
         XCTAssertTrue(ModelCache.holdsModel("o/single-qwen4", languageOnly: false, in: cache.path), "vision tower tensor satisfies Qwen single-file MLX")
+    }
+
+    func testMLXOfflineVisionRulesMatchSplashForMuseGlimmer() throws {
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        func place(_ repo: String, file: String, data: Data = Data()) throws {
+            let repoDir = cache.appendingPathComponent("models--\(repo.replacingOccurrences(of: "/", with: "--"))")
+            let target = repoDir.appendingPathComponent("snapshots/\(commit)/\(file)")
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: target)
+            let refFile = repoDir.appendingPathComponent("refs/main")
+            try FileManager.default.createDirectory(at: refFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(commit.utf8).write(to: refFile)
+        }
+        func index(_ tower: String) -> Data {
+            Data(#"{"weight_map":{"model.language_model.embed.weight":"model-00001-of-00002.safetensors","\#(tower)":"model-00002-of-00002.safetensors"}}"#.utf8)
+        }
+
+        // Muse Glimmer serves text where its tower is missing, as Inkling 2 does:
+        // a cache with the text shard alone is whole, with or without images.
+        // Its tower's tensors, its adapter's and its projection's are in the
+        // shards the text does not need, MLX's names and transformers'.
+        for (repo, config, tower) in [
+            ("o/muse-config", #"{"model_type":"muse_glimmer","text_config":{"model_type":"muse_glimmer_text"}}"#, "vision_tower.blocks.0.weight"),
+            ("o/muse-adapter", #"{"text_config":{"model_type":"muse_glimmer_text"}}"#, "model.vision_adapter.mm.0.weight"),
+            ("o/muse-projection", #"{"text_config":{"model_type":"muse_glimmer_text"}}"#, "vision_projection.weight"),
+            ("o/muse-transformers", #"{"text_config":{"model_type":"muse_glimmer_text"}}"#, "model.vision_projection.weight"),
+            // Nothing in its config names the family: its repository's name does.
+            ("meta-models/Muse-Glimmer-1.5-30B-INT4", #"{"architectures":["SomethingElse"]}"#, "vision_adapter.mm.0.weight"),
+        ] {
+            try place(repo, file: "config.json", data: Data(config.utf8))
+            try place(repo, file: "tokenizer.json")
+            try place(repo, file: "tokenizer_config.json")
+            try place(repo, file: "model.safetensors.index.json", data: index(tower))
+            try place(repo, file: "model-00001-of-00002.safetensors")
+            XCTAssertTrue(ModelCache.holdsModel(repo, languageOnly: false, in: cache.path), repo)
+            XCTAssertTrue(ModelCache.holdsModel(repo, languageOnly: true, in: cache.path), repo)
+        }
+
+        // Without the text shard it is not whole.
+        try place("o/muse-no-text", file: "config.json", data: Data(#"{"text_config":{"model_type":"muse_glimmer_text"}}"#.utf8))
+        try place("o/muse-no-text", file: "tokenizer.json")
+        try place("o/muse-no-text", file: "tokenizer_config.json")
+        try place("o/muse-no-text", file: "model.safetensors.index.json", data: index("vision_projection.weight"))
+        try place("o/muse-no-text", file: "model-00002-of-00002.safetensors")
+        XCTAssertFalse(ModelCache.holdsModel("o/muse-no-text", languageOnly: false, in: cache.path))
+
+        // A Qwen checkpoint's adapter and projection shards are its tower's too.
+        try place("o/qwen4-adapter", file: "config.json", data: Data(#"{"text_config":{"model_type":"qwen4_exp_text"}}"#.utf8))
+        try place("o/qwen4-adapter", file: "tokenizer.json")
+        try place("o/qwen4-adapter", file: "tokenizer_config.json")
+        try place("o/qwen4-adapter", file: "model.safetensors.index.json", data: index("model.vision_adapter.mm.0.weight"))
+        try place("o/qwen4-adapter", file: "model-00001-of-00002.safetensors")
+        XCTAssertTrue(ModelCache.holdsModel("o/qwen4-adapter", languageOnly: true, in: cache.path), "the adapter's shard is not the text's")
     }
 
     func testARepositoryWithNoVariantIsItsWeights() {
@@ -1124,20 +1178,63 @@ final class ModelCacheTests: XCTestCase {
         var recorded = stat()
         XCTAssertEqual(stat(blob.path, &recorded), 0)
         func nanoseconds(_ time: timespec) -> Int64 { Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec) }
-        func entry(mtime: Int64) -> String {
+        func entry(mtime: Int64, ctime: Int64? = nanoseconds(recorded.st_ctimespec)) -> String {
             "{\"path\": \"\(blob.path)\", \"bytes\": \(recorded.st_size), \"mtime_ns\": \(mtime), "
-                + "\"ctime_ns\": \(nanoseconds(recorded.st_ctimespec)), \"digest\": \"\(String(repeating: "b", count: 40))\"}"
+                + (ctime.map { "\"ctime_ns\": \($0), " } ?? "")
+                + "\"digest\": \"\(String(repeating: "b", count: 40))\"}"
         }
         func write(_ json: String) throws {
             try Data(json.utf8).write(to: assembly.appendingPathComponent("model.json"))
         }
-        let good = splashRecordJSON(files: "{\"target/M.gguf\": \(entry(mtime: nanoseconds(recorded.st_mtimespec)))}")
-        try write(good)
-        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path))
-        try write(good.replacingOccurrences(of: "\"family\": \"Qwen3.8-27B\", ", with: ""))
-        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path), "Splash discards a record without its family")
-        try write(splashRecordJSON(files: "{\"target/M.gguf\": \(entry(mtime: nanoseconds(recorded.st_mtimespec) + 1))}"))
-        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path), "the file's recorded time differs")
+        func record(mtime: Int64, ctime: Int64? = nanoseconds(recorded.st_ctimespec)) -> String {
+            splashRecordJSON(files: "{\"target/M.gguf\": \(entry(mtime: mtime, ctime: ctime))}")
+        }
+        let mtime = nanoseconds(recorded.st_mtimespec)
+
+        // Splash 1.8.2 and before record a change time beside the modification
+        // time, and compare both.
+        let before = AssemblyRecords.withChangeTime
+        try write(record(mtime: mtime))
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: before))
+        try write(record(mtime: mtime).replacingOccurrences(of: "\"family\": \"Qwen3.8-27B\", ", with: ""))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: before), "Splash discards a record without its family")
+        try write(record(mtime: mtime + 1))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: before), "the file's recorded time differs")
+        try write(record(mtime: mtime, ctime: 1))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: before), "the recorded change time differs")
+        try write(record(mtime: mtime, ctime: nil))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: before), "a record without a change time is no record of Splash 1.8.2's")
+
+        // Splash 1.9.0 records no change time and reads one an earlier release
+        // recorded without comparing it.
+        let current = AssemblyRecords.withoutChangeTime
+        try write(record(mtime: mtime))
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: current))
+        try write(record(mtime: mtime).replacingOccurrences(of: "\"family\": \"Qwen3.8-27B\", ", with: ""))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: current), "Splash discards a record without its family")
+        try write(record(mtime: mtime, ctime: nil))
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: current), "a record without a change time")
+        try write(record(mtime: mtime + 1, ctime: nil))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: current), "the modification time still counts")
+        try write(record(mtime: mtime, ctime: 1))
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: current), "a recorded change time is not compared")
+        try write(record(mtime: mtime, ctime: nil).replacingOccurrences(of: "\"bytes\": ", with: "\"size\": "))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: current), "an entry of another shape")
+    }
+
+    /// An engine of the release the app reads its records by, as the offline
+    /// checks hold them to.
+    func testTheAssemblyRecordsFollowTheEnginesRelease() {
+        func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: [])
+        }
+        for version in ["1.7.8", "1.8.0", "1.8.1", "1.8.2"] {
+            XCTAssertEqual(build(version).assemblyRecords, .withChangeTime, version)
+        }
+        for version in ["1.9.0", "1.9.1", "2.0.0"] {
+            XCTAssertEqual(build(version).assemblyRecords, .withoutChangeTime, version)
+        }
+        XCTAssertEqual(SplashBuild.unknown.assemblyRecords, .withoutChangeTime, "an engine not inspected follows the newest rule")
     }
 
     func testSplash178KeepsNoTableAndAsksForTheQ8OneWhereBothAreListed() async throws {
@@ -1166,28 +1263,36 @@ final class ModelCacheTests: XCTestCase {
         try write("""
         {"target/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/ngram/M-ngram-BF16.gguf"))}
         """)
-        XCTAssertEqual(SplashInstallation.keptTable(at: link.path, among: tables), "ngram/M-ngram-BF16.gguf")
+        XCTAssertEqual(SplashInstallation.keptTable(at: link.path, among: tables, records: .withChangeTime), "ngram/M-ngram-BF16.gguf")
         // A file of the draft is not the target's table, and a path outside a snapshot has none.
         try write("""
         {"draft/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/ngram/M-ngram-BF16.gguf"))}
         """)
-        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables, records: .withChangeTime))
         try write("""
         {"target/M-ngram-BF16.gguf": \(splashRecordEntry("/models/ngram/M-ngram-BF16.gguf"))}
         """)
-        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables, records: .withChangeTime))
         // A file straight in the snapshot is no table of the ngram folder.
         try write("""
         {"target/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/M-ngram-BF16.gguf"))}
         """)
-        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
-        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: []))
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables, records: .withChangeTime))
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: [], records: .withChangeTime))
+        // Splash 1.8.2 discards a record that holds no change time, and keeps
+        // nothing of it; Splash 1.9.0 keeps the table of one.
+        try write("""
+        {"target/M-ngram-BF16.gguf": {"path": "\(cache)/ngram/M-ngram-BF16.gguf", "bytes": 1, "mtime_ns": 1, "digest": "\(String(repeating: "b", count: 40))"}}
+        """)
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables, records: .withChangeTime))
+        XCTAssertEqual(
+            SplashInstallation.keptTable(at: link.path, among: tables, records: .withoutChangeTime), "ngram/M-ngram-BF16.gguf")
         // A record Splash would discard keeps nothing: here its version is a boolean.
         try Data(splashRecordJSON(files: """
         {"target/M-ngram-BF16.gguf": \(splashRecordEntry("\(cache)/ngram/M-ngram-BF16.gguf"))}
         """).replacingOccurrences(of: "\"version\": 1", with: "\"version\": true").utf8)
             .write(to: link.appendingPathComponent("model.json"))
-        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables))
+        XCTAssertNil(SplashInstallation.keptTable(at: link.path, among: tables, records: .withChangeTime))
     }
 
     func testOutcomeLeavesSlackAndTreatsAnUnmountedVolumeAsNoVerdict() {
@@ -1363,7 +1468,7 @@ extension ModelCacheTests {
             XCTAssertTrue(json.contains(original), "the fixture's sources")
             let replaced = json.replacingOccurrences(of: original, with: "\"sources\": {\(sources)}")
             let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(replaced.utf8)) as? [String: Any])
-            return SplashInstallation.isWellFormedRecord(record)
+            return SplashInstallation.isWellFormedRecord(record, records: .withChangeTime)
         }
         XCTAssertTrue(try isWellFormed(sources: "\(target), \(draft)"))
         XCTAssertTrue(try isWellFormed(sources: "\(target), \(draft), \"tokenizer\": \(release)"))

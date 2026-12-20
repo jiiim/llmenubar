@@ -54,6 +54,11 @@ struct SplashBuild: Equatable, Sendable {
     /// a few, such as `--kv-format {int8,bf16}`. An option whose help lists none
     /// has no entry.
     var serveChoices: [String: Set<String>] = [:]
+    /// The whole-number limits `splash serve --help` states for the options
+    /// that take a count within them (`serveRangedOptions`), such as `1 to 64`
+    /// after `--max-concurrent-requests`. An option whose help states none has
+    /// no entry.
+    var serveRanges: [String: ClosedRange<Int>] = [:]
 
     static let unknown = SplashBuild(identity: .unknown, serveFlags: [])
 
@@ -104,7 +109,7 @@ struct SplashBuild: Equatable, Sendable {
     /// The Splash releases whose offline rules and installed-model layout the
     /// offline checks were read from. A later release may have changed either,
     /// so for any other build those checks stay silent and Splash decides.
-    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2"]
+    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2", "1.9.0"]
 
     /// Whether the offline checks (what is downloaded, and so what Apply
     /// refuses while working offline) match this build. False for a build
@@ -123,6 +128,17 @@ struct SplashBuild: Equatable, Sendable {
               version < SplashVersion(1, 8, 0)
         else { return .bf16First }
         return .q8First
+    }
+
+    /// The release that stopped recording a change time in the file records
+    /// of an assembly.
+    static let changeTimeDroppedRelease = SplashVersion(1, 9, 0)
+
+    /// What the engine's file records hold. A build whose release is not
+    /// known follows the newest rule, as `sharedTableRule` does.
+    var assemblyRecords: AssemblyRecords {
+        guard let version, version < Self.changeTimeDroppedRelease else { return .withoutChangeTime }
+        return .withChangeTime
     }
 
     /// Whether `--loop-adapter` takes `OWNER/REPO:FOLDER`. Release 1.7.8 added
@@ -190,6 +206,36 @@ struct SplashBuild: Equatable, Sendable {
         version == nil || isAtLeast(Self.immediateShutdownRelease)
     }
 
+    /// The release that raised the most requests `--max-concurrent-requests`
+    /// takes from 8 to 64, for an engine whose help states no limit.
+    static let manyConcurrentRequestsRelease = SplashVersion(1, 9, 0)
+
+    /// The requests `--max-concurrent-requests` takes. The limit the help
+    /// states decides, whatever the release number says; else the release
+    /// number does, and an engine whose release is not known is given the
+    /// benefit of the doubt; the launch reports a value it refuses.
+    var concurrentRequestRange: ClosedRange<Int> {
+        if let range = serveRanges["--max-concurrent-requests"] { return range }
+        if version != nil, !isAtLeast(Self.manyConcurrentRequestsRelease) { return 1...8 }
+        return 1...64
+    }
+
+    /// The milliseconds `--decode-gap` takes, the option's help states the
+    /// range of, from 1 to the engine's loop-stall budget.
+    var decodeGapRange: ClosedRange<Int> { serveRanges["--decode-gap"] ?? 1...30_000 }
+
+    /// The release that made `--queue-size` take `auto`, which became its
+    /// default: twice `--max-concurrent-requests`, and at least 32.
+    static let queueSizeAutoRelease = SplashVersion(1, 9, 0)
+
+    /// Whether `--queue-size` takes `auto`. The help lists no values to read,
+    /// so the release number decides, and an engine whose release is not known
+    /// is given the benefit of the doubt; the launch reports a value it
+    /// refuses.
+    var supportsQueueSizeAuto: Bool {
+        version == nil || isAtLeast(Self.queueSizeAutoRelease)
+    }
+
     // MARK: Parsing
 
     static func parseIdentity(fromVersionOutput output: String) -> Identity {
@@ -252,6 +298,46 @@ struct SplashBuild: Equatable, Sendable {
         return choices
     }
 
+    /// The options whose help states the whole numbers they take, as `1 to 64`.
+    static let serveRangedOptions = ["--max-concurrent-requests", "--decode-gap"]
+
+    private static let rangePattern = try! NSRegularExpression(pattern: "(?<![0-9,])([0-9]+) to ([0-9]+)(?![0-9,])")
+
+    /// The first `N to M` in the help of each option of `serveRangedOptions`:
+    /// the text from the line that starts with the option to the line that
+    /// starts the next one, where wrapped lines are joined.
+    static func parseServeRanges(fromHelp help: String) -> [String: ClosedRange<Int>] {
+        var ranges: [String: ClosedRange<Int>] = [:]
+        var current: String?
+        var text = ""
+        func finish() {
+            defer { current = nil; text = "" }
+            guard let flag = current, ranges[flag] == nil,
+                  let match = rangePattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let low = Range(match.range(at: 1), in: text).flatMap({ Int(text[$0]) }),
+                  let high = Range(match.range(at: 2), in: text).flatMap({ Int(text[$0]) }),
+                  low <= high
+            else { return }
+            ranges[flag] = low...high
+        }
+        for line in help.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // An option starts at two spaces; a wrapped line is indented further,
+            // whatever it starts with.
+            if line.hasPrefix("  -") || trimmed.isEmpty {
+                finish()
+                if let flag = serveRangedOptions.first(where: { trimmed == $0 || trimmed.hasPrefix($0 + " ") }) {
+                    current = flag
+                    text = trimmed
+                }
+            } else if current != nil {
+                text += " " + trimmed
+            }
+        }
+        finish()
+        return ranges
+    }
+
     // MARK: Inspection
 
     /// Run the executable and read what it reports. Blocks for at most a few
@@ -277,7 +363,8 @@ struct SplashBuild: Equatable, Sendable {
         return SplashBuild(
             identity: identity,
             serveFlags: text.map(parseServeFlags(fromHelp:)) ?? [],
-            serveChoices: text.map(parseServeChoices(fromHelp:)) ?? [:]
+            serveChoices: text.map(parseServeChoices(fromHelp:)) ?? [:],
+            serveRanges: text.map(parseServeRanges(fromHelp:)) ?? [:]
         )
     }
 

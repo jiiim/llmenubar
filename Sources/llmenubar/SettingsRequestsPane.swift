@@ -48,7 +48,7 @@ extension SettingsView {
                     Picker("Strict thinking", selection: $editor.draft.strictThinking) {
                         ForEach(ServerConfiguration.StrictThinking.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Text("Leave it unset unless replies sometimes end with reasoning and no answer or tool call, which a coding agent takes for a finished turn. Qwen4-35B-A3B and Qwen3.8-Flash-Next do this now and then in long turns. A reply cannot end until its thinking closes, so thinking that would have stopped runs on and some replies come out differently; Thinking tokens bounds it. When tools are available holds the requests that offer tools, as an agent's turns do, and needs Splash 1.8.1 or later. Always holds every request and needs Splash 1.7.8 or later. Off needs Splash 1.8.1 or later and overrides SPLASH_STRICT_THINKING, which Engine default leaves to decide. It acts on the Qwen models, not on Inkling or Flint.")
+                    Text("Leave it unset unless replies sometimes end with reasoning and no answer or tool call, which a coding agent takes for a finished turn. Qwen4-35B-A3B and Qwen3.8-Flash-Next do this now and then in long turns. A reply cannot end until its thinking closes, so thinking that would have stopped runs on and some replies come out differently; Thinking tokens bounds it. When tools are available holds the requests that offer tools, as an agent's turns do, and needs Splash 1.8.1 or later. Always holds every request and needs Splash 1.7.8 or later. Off needs Splash 1.8.1 or later and overrides SPLASH_STRICT_THINKING, which Engine default leaves to decide. It acts on the Qwen models, not on Inkling, Flint or Muse Glimmer.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let error = validationErrors[.strictThinking] {
@@ -90,15 +90,17 @@ extension SettingsView {
                     "Requests at once",
                     text: $editor.draft.queueSize,
                     field: .queueSize,
-                    prompt: "32",
-                    note: "Requests taken at once, running or waiting; more are turned away."
+                    prompt: derived.build.supportsQueueSizeAuto ? "Auto" : "32",
+                    note: derived.build.supportsQueueSizeAuto
+                        ? "Requests taken at once, running or waiting; more are turned away. Auto takes twice the requests running at once, and at least 32. Auto needs Splash 1.9.0 or later."
+                        : "Requests taken at once, running or waiting; more are turned away."
                 )
                 textRow(
                     "Running at once",
                     text: $editor.draft.maxConcurrentRequests,
                     field: .maxConcurrentRequests,
                     prompt: "4",
-                    note: "Requests the engine runs together, \(SplashOptionValues.concurrentRequestRange.lowerBound) to \(SplashOptionValues.concurrentRequestRange.upperBound). More let more clients be answered together, each a little slower, and take memory that can leave less context."
+                    note: "Requests the engine runs together, \(derived.build.concurrentRequestRange.lowerBound) to \(derived.build.concurrentRequestRange.upperBound)\(derived.build.concurrentRequestRange.upperBound < 64 ? ", up to 64 with Splash 1.9.0 or later" : ""). More let more clients be answered together, each slower, and take memory that can leave less context. For 32 or more, the 16-bit recurrent state lets memory run more of them."
                 )
             }
 
@@ -149,6 +151,13 @@ extension SettingsView {
                     field: .decodeShare,
                     prompt: "0.5",
                     note: "Decode time owed per unit of prefill time while other requests decode. 0 alternates one command each."
+                )
+                textRow(
+                    "Prompt step time",
+                    text: $editor.draft.decodeGap,
+                    field: .decodeGap,
+                    prompt: "500",
+                    note: "The longest, in milliseconds from \(derived.build.decodeGapRange.lowerBound) to \(derived.build.decodeGapRange.upperBound), that a prompt is read at once while other requests are answered. Lower keeps their output smoother and slows that prompt. Needs Splash 1.9.0 or later."
                 )
                 textRow(
                     "GPU share",
