@@ -28,6 +28,8 @@ LLMenuBar is a lightweight, native macOS menu bar app that starts, stops, and co
 - [GPU Memory](#gpu-memory)
 - [Privacy and Network Access](#privacy-and-network-access)
 - [Loop Adapters](#loop-adapters)
+- [Scripting](#scripting)
+  - [Signals](#signals)
 - [Uninstall](#uninstall)
   - [Removing Settings, Secrets, and the Log](#removing-settings-secrets-and-the-log)
 - [Bug Reports and Feature Requests](#bug-reports-and-feature-requests)
@@ -192,6 +194,67 @@ You can also download each folder's two files, `loop_adapter_mlx.json` and `loop
 **Use None** removes the adapter. Each pass costs speed: on one M4 Max with `UD-Q4_K_M`, a 300-token reply decoded at roughly 240 tokens per second without an adapter, 175 with `default_t2`, and 150 with `default_t3`. The adapter's author reports better scores on coding and math benchmarks; see the [model card](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B).
 
 Switching to another model clears the adapter, and switching back restores it. Settings refuses a folder that lacks either file. An engine older than 1.7.7 is told to update, and so is a 1.7.7 engine given a repository.
+
+## Scripting
+
+AppleScript can start, stop and restart the server and read its status, so a script can free the GPU for another job and bring the server back afterwards. The commands act on the settings already applied and take no parameters.
+
+| Command or property | What it does |
+| --- | --- |
+| `start server` | Starts a stopped or errored server. Returns once the start is accepted, and at once when the server is already starting, restarting or running. |
+| `stop server` | Stops the server, including a start or restart in progress. Returns once it has stopped, or when the status is `error` or `stopped`, because no engine is running then. |
+| `restart server` | Restarts a running server, or starts a stopped or errored one. Returns once the restart is accepted, and at once when the server is already starting or restarting. |
+| `server status` | One of `stopped`, `starting`, `restarting`, `running`, `stopping` or `error`. |
+| `server detail` | The error message while the status is `error`, else empty. |
+
+`start server` and `restart server` return before the model is loaded, because loading can take longer than an Apple event waits. Poll `server status` until it is `running`.
+
+To wait until a started server has loaded its model, poll the status, give up on `error` or `stopped`, and give up after a time:
+
+```sh
+llmenubar() { osascript -e "tell application \"LLMenuBar\" to $1"; }
+
+llmenubar "start server" || exit 1
+for _ in $(seq 150); do
+  server_status=$(llmenubar "get server status") || exit 1
+  case $server_status in
+    running) break ;;
+    error) llmenubar "get server detail" >&2; exit 1 ;;
+    stopped) exit 1 ;;
+  esac
+  sleep 2
+done
+[ "$server_status" = running ] || exit 1
+```
+
+Single commands:
+
+```sh
+osascript -e 'tell application "LLMenuBar" to start server'
+osascript -e 'tell application "LLMenuBar" to stop server'
+osascript -e 'tell application "LLMenuBar" to restart server'
+osascript -e 'tell application "LLMenuBar" to get server status'
+osascript -e 'tell application "LLMenuBar" to get server detail'
+```
+
+A command that cannot be carried out ends with an error and a message: `start server` or `restart server` before setup is finished, any command while the app is quitting, `start server` or `restart server` while the server is stopping, and `stop server` when the server has not stopped after 40 seconds.
+
+A command opens LLMenuBar if it is not running. A script's command takes the place of **Start the server when LLMenuBar opens**, so a `stop server` that opens the app leaves the server stopped.
+
+The first time a program such as Terminal controls LLMenuBar, macOS asks you to allow it. You can review or revoke that in **System Settings → Privacy & Security → Automation**.
+
+### Signals
+
+Quitting LLMenuBar stops the server first, and the app exits once it has stopped. This holds for **Quit** in the menu, Cmd-Q, a quit from the Dock, an Apple-event quit, and SIGTERM, which is what `kill` and `pkill` send:
+
+```sh
+osascript -e 'tell application "LLMenuBar" to quit'
+pkill -x llmenubar
+```
+
+**Quit** in the menu and Cmd-Q ask for confirmation when **Confirm before quitting while the server is active** is on, and so does a quit from the Dock. An Apple-event quit and SIGTERM never ask, so a script is never blocked by a dialog.
+
+SIGKILL (`kill -9`) ends the app at once and cannot be handled, so the server keeps running. LLMenuBar then reports the port as in use at the next start until the server is stopped.
 
 ## Uninstall
 
