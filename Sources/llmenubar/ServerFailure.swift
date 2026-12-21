@@ -121,9 +121,10 @@ struct ServerLaunchFailure: Equatable, Identifiable {
             return .cache
         }
         // The flags, not the words: a bad weights file is about the model.
+        // This app's own checks say "KV cache" where Splash's name the flag.
         if lowercased.contains("cached") || lowercased.contains("--weights")
             || lowercased.contains("--activations") || lowercased.contains("--kv-format")
-            || lowercased.contains("--ple-file-cache") {
+            || lowercased.contains("--ple-file-cache") || lowercased.contains("kv cache") {
             return .memory
         }
         if lowercased.contains("reasoning") || lowercased.contains("thinking")

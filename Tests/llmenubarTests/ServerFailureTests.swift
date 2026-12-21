@@ -183,6 +183,7 @@ final class ServerFailureTests: XCTestCase {
             ("owner/repo has no mlx/default_t5/loop_adapter_mlx.json", .model),
             ("cannot resolve owner/repo: HF_HUB_OFFLINE is set; the Hub cache records no commit for the default branch", .model),
             ("Invalid server configuration: This engine has no --strict-thinking option. Update the engine, or clear this setting.", .requests),
+            ("The 4-bit KV cache runs on a Qwen4-35B-A3B model only. Choose another KV cache.", .memory),
         ]
         for (message, pane) in cases {
             XCTAssertEqual(ServerLaunchFailure(message: message, source: .manual).settingsDestination, pane, message)
