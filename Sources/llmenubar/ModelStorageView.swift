@@ -186,8 +186,8 @@ extension ModelStorageReport {
         let free = ModelCache.freeBytes(at: location.path)
         let installationLink = installedSelection?.linkPath()
         // A model served as installed for a local draft or a LoRA adapter.
-        let installed = installationLink.map { SplashInstallation.hasVerifiedAssembly(at: $0, records: records) } == true
-            || installedBases.contains { $0.hasVerifiedAssembly(records: records) }
+        var installed = installationLink.map { SplashInstallation.hasVerifiedAssembly(at: $0, records: records) } == true
+        if case .verified = SplashInstallation.reusedBase(among: installedBases, records: records) { installed = true }
         let present: Bool
         switch subject {
         case .loopAdapter:
@@ -250,7 +250,7 @@ struct ModelDownloadStatusView: View {
             // model's installation says which shared table it keeps.
             installedSelection: offline ? (checkOffline ? installedSelection : nil)
                 : (subject == .model ? installedSelection : nil),
-            installedBases: offline && checkOffline && subject == .model ? installedBases : [],
+            installedBases: offline && checkOffline ? installedBases : [],
             tableRule: tableRule,
             records: records
         )

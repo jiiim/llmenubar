@@ -150,8 +150,108 @@ enum SplashInstallation {
 
         /// Touches the disk; call off the main thread.
         func hasVerifiedAssembly(records: AssemblyRecords) -> Bool {
-            selection.hasVerifiedAssembly(records: records, skipping: skipping)
+            guard case .found(let link) = lookup(records: records) else { return false }
+            return SplashInstallation.hasVerifiedAssembly(
+                at: link, records: records, skipping: skipping, acceptingRetimed: true
+            )
         }
+
+        /// What looking for this base finds.
+        enum Lookup: Equatable, Sendable {
+            case found(String)
+            case missing
+            /// Several installations differ from the model's ID only in
+            /// capitalization. Splash refuses the start.
+            case ambiguous
+        }
+
+        /// The link of the installation this base is: its own selection's,
+        /// else, as Splash looks on a miss (`launcher._installed_base`), the
+        /// one installation of the model under another capitalization of its
+        /// ID whose selection, with the same options, is that link. The
+        /// installed spelling is kept in the hash. Several such installations
+        /// are ambiguous: Splash refuses the start. Touches the disk; call off
+        /// the main thread.
+        func lookup(records: AssemblyRecords, home: String = NSHomeDirectory()) -> Lookup {
+            guard let exact = selection.linkPath(home: home) else { return .missing }
+            let fileManager = FileManager.default
+            if fileManager.fileExists(atPath: (exact as NSString).appendingPathComponent("model.json")) { return .found(exact) }
+            // A link that exists without an assembly is not searched past.
+            let selections = (exact as NSString).deletingLastPathComponent
+            guard (selections as NSString).lastPathComponent == ".selections",
+                  (try? fileManager.destinationOfSymbolicLink(atPath: exact)) == nil,
+                  let names = try? fileManager.contentsOfDirectory(atPath: selections)
+            else { return .missing }
+            let model = selection.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var found: String?
+            for name in names.sorted() where name.count == 64 && name.allSatisfy({ $0.isASCII && $0.isHexDigit }) {
+                let other = (selections as NSString).appendingPathComponent(name)
+                guard (try? fileManager.destinationOfSymbolicLink(atPath: other)) != nil,
+                      let data = fileManager.contents(atPath: (other as NSString).appendingPathComponent("model.json")),
+                      let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      SplashInstallation.isWellFormedRecord(record, records: records),
+                      let installed = record["model"] as? String, installed.lowercased() == model,
+                      let sources = record["sources"] as? [String: Any],
+                      let target = sources["target"] as? [String: Any], !(target["revision"] is NSNull),
+                      SplashInstallation.selectionLink(
+                        modelsDirectory: (selections as NSString).deletingLastPathComponent,
+                        model: installed,
+                        revision: selection.revision,
+                        languageOnly: selection.languageOnly,
+                        draftModel: selection.draftModel,
+                        draftRevision: selection.draftRevision
+                      ) == other
+                else { continue }
+                if found != nil { return .ambiguous }
+                found = other
+            }
+            return found.map(Lookup.found) ?? .missing
+        }
+    }
+
+    /// Which installation a start with a LoRA adapter or a local draft is
+    /// served from, offline.
+    enum ReusedBase: Equatable, Sendable {
+        /// The link of the first base that verifies.
+        case verified(String)
+        case missing
+        /// A base Splash looks for first matches several installations, and it
+        /// refuses the start without looking further.
+        case ambiguous
+        /// The first base found is installed but a file of it is missing or
+        /// changed. Splash serves that one and fails verifying it; it does not
+        /// go on to another base.
+        case damaged
+
+        /// The link of the installation served, when one verifies.
+        var link: String? {
+            if case .verified(let link) = self { return link }
+            return nil
+        }
+    }
+
+    /// The base `config`'s start reuses, for a build that reuses one.
+    static func reusedBase(for config: ServerConfiguration.Config, build: SplashBuild) -> ReusedBase {
+        guard build.reusesInstalledBaseOffline else { return .missing }
+        return reusedBase(among: installedBases(for: config), records: build.assemblyRecords)
+    }
+
+    /// `bases` in the order Splash tries them. The first one found is the one
+    /// served, whether it verifies or not, and an ambiguous one ends the
+    /// search.
+    static func reusedBase(among bases: [Base], records: AssemblyRecords) -> ReusedBase {
+        for base in bases {
+            switch base.lookup(records: records) {
+            case .ambiguous:
+                return .ambiguous
+            case .missing:
+                continue
+            case .found(let link):
+                return hasVerifiedAssembly(at: link, records: records, skipping: base.skipping, acceptingRetimed: true)
+                    ? .verified(link) : .damaged
+            }
+        }
+        return .missing
     }
 
     /// The installed Hub selections Splash 1.8.1 starts offline from when the
@@ -486,7 +586,15 @@ enum SplashInstallation {
         hasVerifiedAssembly(at: link, records: records, skipping: [])
     }
 
-    static func hasVerifiedAssembly(at link: String, records: AssemblyRecords, skipping prefixes: [String]) -> Bool {
+    ///
+    /// With `acceptingRetimed`, a file whose times differ from its record's is
+    /// accepted when its content has the recorded digest, as Splash accepts
+    /// the files of an assembly it derives from an installation (from 1.8.1:
+    /// a start with a LoRA adapter or a local draft). Reading the file takes
+    /// time, so call it off the main thread.
+    static func hasVerifiedAssembly(
+        at link: String, records: AssemblyRecords, skipping prefixes: [String], acceptingRetimed: Bool = false
+    ) -> Bool {
         let manifestPath = (link as NSString).appendingPathComponent("model.json")
         guard let data = FileManager.default.contents(atPath: manifestPath),
               let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -507,13 +615,45 @@ enum SplashInstallation {
             else { return false }
             var fileStat = stat()
             guard stat(linkPath, &fileStat) == 0,
-                  Int64(fileStat.st_size) == (entry["bytes"] as? NSNumber)?.int64Value,
-                  nanoseconds(fileStat.st_mtimespec) == (entry["mtime_ns"] as? NSNumber)?.int64Value,
-                  records == .withoutChangeTime
-                      || nanoseconds(fileStat.st_ctimespec) == (entry["ctime_ns"] as? NSNumber)?.int64Value
+                  Int64(fileStat.st_size) == (entry["bytes"] as? NSNumber)?.int64Value
             else { return false }
+            let sameTimes = nanoseconds(fileStat.st_mtimespec) == (entry["mtime_ns"] as? NSNumber)?.int64Value
+                && (records == .withoutChangeTime
+                    || nanoseconds(fileStat.st_ctimespec) == (entry["ctime_ns"] as? NSNumber)?.int64Value)
+            if !sameTimes {
+                guard acceptingRetimed, let digest = entry["digest"] as? String,
+                      contentDigest(atPath: linkPath, as: digest) == digest
+                else { return false }
+            }
         }
         return true
+    }
+
+    /// The digest of the file's content in the scheme of `recorded`
+    /// (`install/assembly.py:_digest_of`): the SHA-256 for 64 hexadecimal
+    /// digits, else the Git blob SHA-1. Nil when the file cannot be read.
+    static func contentDigest(atPath path: String, as recorded: String) -> String? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        func read<H: HashFunction>(_ hasher: inout H) -> Bool {
+            do {
+                // `read` answers nil, not empty data, at the end of the file.
+                while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+                return true
+            } catch {
+                return false
+            }
+        }
+        if recorded.count == 64 {
+            var hasher = SHA256()
+            return read(&hasher) ? hasher.finalize().map { String(format: "%02x", $0) }.joined() : nil
+        }
+        // `stat` follows a link to the file; `attributesOfItem` would size the link.
+        var fileStat = stat()
+        guard stat(path, &fileStat) == 0 else { return nil }
+        var hasher = Insecure.SHA1()
+        hasher.update(data: Data("blob \(fileStat.st_size)\0".utf8))
+        return read(&hasher) ? hasher.finalize().map { String(format: "%02x", $0) }.joined() : nil
     }
 
     private static func sha256Hex(_ text: String) -> String {

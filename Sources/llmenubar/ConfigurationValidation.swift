@@ -36,6 +36,9 @@ struct SplashDerivedState: Equatable, Sendable {
     var chatTemplateIssue: String?
     /// What `ModelFamily.identity(ofLocalPath:)` read of the local model.
     var localModelIdentity: String?
+    /// The installation a start offline with a LoRA adapter or a local draft
+    /// would serve as installed, where the build reads them.
+    var reusedBase = SplashInstallation.ReusedBase.missing
     /// Whether model-family checks (context limit above 1,010,000 tokens and
     /// Qwen4-only loop adapters) are left to Splash. The launch sets this for a
     /// local model, whose files it does not read on the main queue.
@@ -80,7 +83,8 @@ struct SplashDerivedState: Equatable, Sendable {
     /// a new release is never refused on what this app guessed of it.
     static func offlineIssues(
         for config: ServerConfiguration.Config,
-        build: SplashBuild
+        build: SplashBuild,
+        reusedBase: SplashInstallation.ReusedBase? = nil
     ) -> [ServerConfiguration.Config.Field: String] {
         guard config.offline, build.offlineChecksMatch else { return [:] }
         var issues: [ServerConfiguration.Config.Field: String] = [:]
@@ -89,11 +93,14 @@ struct SplashDerivedState: Equatable, Sendable {
         // From 1.8.1 a start with a local draft or a LoRA adapter serves the
         // model as installed without them, whatever the Hub cache holds.
         let records = build.assemblyRecords
-        let installed = installationLink.map { SplashInstallation.hasVerifiedAssembly(at: $0, records: records) } == true
-            || (build.reusesInstalledBaseOffline
-                && SplashInstallation.installedBases(for: config).contains { $0.hasVerifiedAssembly(records: records) })
+        var installed = installationLink.map { SplashInstallation.hasVerifiedAssembly(at: $0, records: records) } == true
+        // Splash serves the base it finds, or refuses the start, without
+        // looking in the cache: the model field says what is wrong with it.
+        let base = reusedBase ?? SplashInstallation.reusedBase(for: config, build: build)
+        let baseDecides = base == .damaged || base == .ambiguous
+        if case .verified = base { installed = true }
         if config.requiresOfflineCache(for: .huggingFaceModel),
-           !installed,
+           !installed, !baseDecides,
            !ModelCache.holdsModel(
             config.huggingFaceModel,
             revision: config.revision,
@@ -106,7 +113,7 @@ struct SplashDerivedState: Equatable, Sendable {
         }
         // A blank draft is the engine's own choice, which is not known here.
         if config.requiresOfflineCache(for: .draftModel),
-           !installed,
+           !installed, !baseDecides,
            !ModelCache.holdsDraft(
             config.draftModel,
             revision: config.draftRevision,
@@ -169,7 +176,11 @@ struct SplashDerivedState: Equatable, Sendable {
             }
         }
 
-        state.offlineIssues = offlineIssues(for: config, build: state.build)
+        // Found once: a base's files are read to compare their content.
+        if config.startsOffline(process: ProcessInfo.processInfo.environment), state.build.offlineChecksMatch {
+            state.reusedBase = SplashInstallation.reusedBase(for: config, build: state.build)
+        }
+        state.offlineIssues = offlineIssues(for: config, build: state.build, reusedBase: state.reusedBase)
 
         if PathText.isAbsolute(config.draftModel) {
             let path = PathText.expandingTilde(config.draftModel)
@@ -191,7 +202,7 @@ struct SplashDerivedState: Equatable, Sendable {
             let link = offline ? SplashInstallation.selection(for: config)?.linkPath() : nil
             // An installation that verifies is started as it is, with the
             // draft it holds, whatever the configured cache has since gained.
-            if offline, let installed = Self.installedDraftConfig(for: config, build: state.build) {
+            if offline, let installed = Self.installedDraftConfig(for: config, build: state.build, reusedBase: state.reusedBase) {
                 state.draftQuantization = Self.draftQuantization(configPath: installed)
             } else if SplashModel.isRepositoryID(repository), ModelCache.isCommitHash(config.draftRevision) || offline,
                       let file = ModelCache.cachedFile(
@@ -223,18 +234,18 @@ struct SplashDerivedState: Equatable, Sendable {
     /// from, when one verifies: the selection itself, or from Splash 1.8.1 the
     /// installed base a start with a LoRA adapter or a local draft reuses
     /// (`SplashInstallation.installedBases`). Touches the disk.
-    static func installedDraftConfig(for config: ServerConfiguration.Config, build: SplashBuild) -> String? {
+    static func installedDraftConfig(
+        for config: ServerConfiguration.Config, build: SplashBuild, reusedBase: SplashInstallation.ReusedBase
+    ) -> String? {
+        // Only for a release whose installation layout was read.
+        guard build.offlineChecksMatch else { return nil }
         let records = build.assemblyRecords
         var links: [String] = []
         if let selection = SplashInstallation.selection(for: config),
            selection.hasVerifiedAssembly(records: records), let link = selection.linkPath() {
             links.append(link)
         }
-        if build.reusesInstalledBaseOffline {
-            links += SplashInstallation.installedBases(for: config)
-                .filter { $0.hasVerifiedAssembly(records: records) }
-                .compactMap { $0.selection.linkPath() }
-        }
+        if let link = reusedBase.link { links.append(link) }
         return links
             .map { ($0 as NSString).appendingPathComponent("draft/config.json") }
             .first { FileManager.default.fileExists(atPath: $0) }
@@ -458,6 +469,15 @@ extension ServerConfiguration.Config {
             } else if let issue = derived.loraIssue {
                 fail(.loraPath, issue)
             }
+        }
+        // Splash looks for the base whichever way it starts offline.
+        switch derived.reusedBase {
+        case .ambiguous:
+            fail(.huggingFaceModel, "Two installed models have this ID in different capitalization, and Splash cannot choose. Enter the ID as it was installed.")
+        case .damaged:
+            fail(.huggingFaceModel, "This model is installed, but a file of it is missing or changed, and a start offline with a LoRA adapter or a local draft serves it as installed. Start once without working offline to repair it.")
+        case .verified, .missing:
+            break
         }
         if offline {
             for (field, message) in derived.offlineIssues where requiresOfflineCache(for: field) {
