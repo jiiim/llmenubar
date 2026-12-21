@@ -1358,11 +1358,11 @@ final class ModelCacheSettingTests: XCTestCase {
     func testTheFolderIsCheckedOnlyForHubModels() throws {
         var config = hubConfig(cache: "relative/folder")
         config.splashPath = TestHost.splashPath
-        XCTAssertNotNil(config.validationErrors()[.modelCacheDirectory])
+        XCTAssertNotNil(config.validationErrors(process: [:])[.modelCacheDirectory])
         XCTAssertEqual(SettingsPane.containing(.modelCacheDirectory), .model)
 
         config.modelCacheDirectory = "/Volumes/llmenubar-not-mounted-\(UUID().uuidString)/hf"
-        XCTAssertEqual(config.validationErrors()[.modelCacheDirectory], "That folder's disk is not connected.")
+        XCTAssertEqual(config.validationErrors(process: [:])[.modelCacheDirectory], "That folder's disk is not connected.")
         // Working offline, by the switch or by HF_HUB_OFFLINE, an installed model
         // starts without the cache.
         var offlineByEnvironment = config
@@ -1381,14 +1381,14 @@ final class ModelCacheSettingTests: XCTestCase {
         FileManager.default.createFile(atPath: file.path, contents: Data())
         defer { try? FileManager.default.removeItem(at: file) }
         config.modelCacheDirectory = file.path
-        XCTAssertEqual(config.validationErrors()[.modelCacheDirectory], "Choose a folder, not a file.")
+        XCTAssertEqual(config.validationErrors(process: [:])[.modelCacheDirectory], "Choose a folder, not a file.")
 
         config.modelCacheDirectory = FileManager.default.temporaryDirectory.path + "/llmenubar-new-\(UUID().uuidString)"
-        XCTAssertNil(config.validationErrors()[.modelCacheDirectory], "a folder not made yet is fine")
+        XCTAssertNil(config.validationErrors(process: [:])[.modelCacheDirectory], "a folder not made yet is fine")
 
         config.modelSource = .local
         config.modelCacheDirectory = "relative/folder"
-        XCTAssertNil(config.validationErrors()[.modelCacheDirectory], "files on this Mac have no cache")
+        XCTAssertNil(config.validationErrors(process: [:])[.modelCacheDirectory], "files on this Mac have no cache")
     }
 
     func testSetupStoresTheChosenFolder() throws {
