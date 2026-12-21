@@ -127,10 +127,10 @@ final class SplashOptionValuesTests: XCTestCase {
     }
 
     func testModelAliases() {
-        for name in ["gpt-4o", "my/model", "qwen:27b", "a.b"] {
+        for name in ["gpt-4o", "my/model", "qwen:27b", "a.b", "-local", "-x", "--model", "-"] {
             XCTAssertTrue(SplashOptionValues.isModelAlias(name), name)
         }
-        for name in ["", "has space", "a?b", "a#b", "a%b", "a\\b", "/x", "x/", "a//b", ".", "..", "a/../b", "tab\tname", "-x", "--model"] {
+        for name in ["", "has space", "a?b", "a#b", "a%b", "a\\b", "/x", "x/", "a//b", ".", "..", "a/../b", "tab\tname"] {
             XCTAssertFalse(SplashOptionValues.isModelAlias(name), name)
         }
     }

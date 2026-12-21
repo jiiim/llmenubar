@@ -460,6 +460,8 @@ final class ConfigurationValidationTests: XCTestCase {
         config.allowedHosts = ""
         XCTAssertNotNil(config.validationErrors()[.host], "an underscore is allowed in an allowed host only")
         config.servedModelNames = "-gpt"
+        XCTAssertNil(config.validationErrors()[.servedModelNames], "it is sent joined to its option")
+        config.servedModelNames = "has space"
         XCTAssertNotNil(config.validationErrors()[.servedModelNames])
         config.thinkingEndText = "-- now the answer. </think>"
         XCTAssertNil(config.validationErrors()[.thinkingEndText], "it is sent joined to its option")

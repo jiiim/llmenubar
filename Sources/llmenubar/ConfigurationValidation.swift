@@ -617,7 +617,7 @@ extension ServerConfiguration.Config {
 
         // API.
         for name in SplashOptionValues.items(servedModelNames) where !SplashOptionValues.isModelAlias(name) {
-            fail(.servedModelNames, "“\(name)” cannot be a model name: no spaces or URL characters, and no leading dash.")
+            fail(.servedModelNames, "“\(name)” cannot be a model name: no spaces or URL characters.")
         }
         check(thinkingTokenBudget, .thinkingTokenBudget, "Use a whole number of tokens.", &errors) {
             SplashOptionValues.nonnegativeInteger($0) != nil

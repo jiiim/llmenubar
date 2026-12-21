@@ -101,7 +101,7 @@ enum SplashCommand {
 
         // API.
         let aliases = SplashOptionValues.items(config.servedModelNames)
-        for alias in aliases { args += ["--served-model-name", alias] }
+        for alias in aliases { append("--served-model-name", alias, to: &args) }
         if config.announceServedName, !aliases.isEmpty { args.append("--announce-served-name") }
         if let effort = config.reasoningEffort.argument {
             let flag = config.reasoningScope == .everyRequest
@@ -147,7 +147,12 @@ enum SplashCommand {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let value = keepingLeadingWhitespace ? SplashOptionValues.withoutTrailingWhitespace(text) : trimmed
-        // A value that starts with a dash would be read as an option.
+        append(flag, value, to: &args)
+    }
+
+    /// `flag value`, or `flag=value` where the value starts with a dash, which
+    /// the parser would read as an option.
+    private static func append(_ flag: String, _ value: String, to args: inout [String]) {
         if value.hasPrefix("-") { args.append("\(flag)=\(value)") } else { args += [flag, value] }
     }
 

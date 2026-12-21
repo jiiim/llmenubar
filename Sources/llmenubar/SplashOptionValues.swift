@@ -345,11 +345,10 @@ enum SplashOptionValues {
     }
 
     /// An alias for the served model: no whitespace or URL delimiters, and no
-    /// empty or dot-only path parts.
+    /// empty or dot-only path parts. A leading dash is allowed: the launch
+    /// passes such an alias as `--served-model-name=-local`.
     static func isModelAlias(_ text: String) -> Bool {
-        // A value that starts with a dash reaches Splash as the next argument and
-        // is read as an option.
-        guard !text.isEmpty, !text.hasPrefix("-") else { return false }
+        guard !text.isEmpty else { return false }
         let forbidden = Set("\\%?#")
         guard text.allSatisfy({ !$0.isWhitespace && !forbidden.contains($0) && $0.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f } })
         else { return false }

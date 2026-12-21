@@ -771,6 +771,11 @@ final class LiveSplashTests: XCTestCase {
         qwen4.huggingFaceModel = "owner/Qwen4-35B-A3B-does-not-exist:Q4"
         qwen4.kvFormat = .nvfp4
         try check("NVFP4 KV cache of Qwen4", qwen4, field: .kvFormat)
+        for names in ["local-qwen, -local", "--model", "has space"] {
+            var config = base
+            config.servedModelNames = names
+            try check("model names \(names)", config, field: .servedModelNames)
+        }
     }
 
     /// Splash refuses a launch that carries an effort for every request and the

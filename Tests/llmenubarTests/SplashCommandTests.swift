@@ -13,6 +13,19 @@ final class SplashCommandTests: XCTestCase {
         return config
     }
 
+    func testAnAliasThatStartsWithADashIsSentJoinedToItsOption() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        config.servedModelNames = "local-qwen, -local"
+        let args = SplashCommand.arguments(configuration: config)
+        let at = args.firstIndex(of: "--served-model-name")
+        XCTAssertNotNil(at)
+        XCTAssertEqual(args[(at ?? 0) + 1], "local-qwen")
+        XCTAssertTrue(args.contains("--served-model-name=-local"))
+        XCTAssertFalse(args.contains("-local"), "a bare dash value would be read as an option")
+        XCTAssertNil(config.validationErrors()[.servedModelNames])
+    }
+
     func testDefaultsGiveTheMinimalHuggingFaceCommand() {
         XCTAssertEqual(
             SplashCommand.arguments(configuration: base()),
