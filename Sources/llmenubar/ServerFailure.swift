@@ -124,7 +124,8 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         // This app's own checks say "KV cache" where Splash's name the flag.
         if lowercased.contains("cached") || lowercased.contains("--weights")
             || lowercased.contains("--activations") || lowercased.contains("--kv-format")
-            || lowercased.contains("--ple-file-cache") || lowercased.contains("kv cache") {
+            || lowercased.contains("--ple-file-cache") || lowercased.contains("--expert-file-cache")
+            || lowercased.contains("kv cache") {
             return .memory
         }
         if lowercased.contains("reasoning") || lowercased.contains("thinking")

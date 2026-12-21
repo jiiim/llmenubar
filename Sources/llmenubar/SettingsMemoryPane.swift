@@ -44,6 +44,17 @@ extension SettingsView {
                     prompt: "Auto",
                     note: "RAM for the routed experts of a mixture-of-experts model, such as 16G. The others are read from the SSD. Auto grows the store as memory allows and gives it back when other work needs it; a size fixes it. Use off to load every expert."
                 )
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Expert file cache", selection: $editor.draft.expertFileCache) {
+                        ForEach(ServerConfiguration.ExpertFileCache.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Text("Reads the streamed experts a decode step waits for through the macOS file cache, so an expert read before comes from memory instead of the SSD. Those pages are outside the memory limit and are dropped when memory is short. A read that finds no page can take longer than one from the SSD. The setting does nothing when every expert is in memory. Needs Splash 1.9.1 or later.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let error = validationErrors[.expertFileCache] {
+                        validationLabel(error, for: .expertFileCache)
+                    }
+                }
                 textRow(
                     "PLE table memory",
                     text: $editor.draft.pleMemory,
@@ -89,7 +100,7 @@ extension SettingsView {
                     Picker("KV cache", selection: $editor.draft.kvFormat) {
                         ForEach(ServerConfiguration.KVFormat.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    .help("How the model keeps what it has read. 16-bit takes twice the memory. 4-bit takes about 0.6 times the default, for Qwen4-35B-A3B only.")
+                    .help("How the model keeps what it has read. 16-bit takes twice the memory. 4-bit (NVFP4) takes about 0.6 times the default, for Qwen4-35B-A3B only, on Splash 1.8.0 and later. 4-bit (INT4) is for Muse Glimmer only, on Splash 1.9.1 and later; its sliding windows stay 16-bit, so at short contexts it can take more memory than the default.")
                     if let error = validationErrors[.kvFormat] {
                         validationLabel(error, for: .kvFormat)
                     }

@@ -75,6 +75,7 @@ enum SplashCommand {
         valued("--ple-memory", config.pleMemory, into: &args)
         if let cache = config.pleFileCache.argument { args += ["--ple-file-cache", cache] }
         valued("--expert-memory", config.expertMemory, into: &args)
+        if let cache = config.expertFileCache.argument { args += ["--expert-file-cache", cache] }
         valued("--sparse-kv-memory", config.sparseKVMemory, into: &args)
         if let weights = config.weights.argument { args += ["--weights", weights] }
         if let format = config.kvFormat.argument { args += ["--kv-format", format] }

@@ -55,7 +55,7 @@ enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
             return .model
         case .host, .port, .allowedHosts, .allowedOrigins, .chatPageEnabled:
             return .server
-        case .maxMemory, .maxContext, .pleMemory, .pleFileCache, .expertMemory, .sparseKVMemory, .idleRelease,
+        case .maxMemory, .maxContext, .pleMemory, .pleFileCache, .expertMemory, .expertFileCache, .sparseKVMemory, .idleRelease,
              .weights, .kvFormat, .stateFormat, .activations, .cachedStates, .disableANE, .recalibrateANE:
             return .memory
         case .maxCacheDisk, .maxCacheDiskWrites, .cacheHistorySpacing, .persistentCache, .cacheDirectory:
@@ -86,11 +86,15 @@ struct SettingsDerivedInputs: Equatable, Hashable {
     let loopAdapterPath: String
     let loraPath: String
     let chatTemplatePath: String
+    /// The switch, which download validation reads, and whether the start is
+    /// offline by the switch or by `HF_HUB_OFFLINE`, which the cache reads follow.
     let offline: Bool
-    /// The model and revisions, which only a setting to work offline looks for in the cache.
+    let startsOffline: Bool
+    /// The model and revisions, which only a start that works offline looks for
+    /// in the cache, and a draft's own, which a pinned commit reads there too.
     let offlineModel: String
     let offlineRevision: String
-    let offlineDraftRevision: String
+    let cachedDraftRevision: String
     /// Where the Hugging Face cache and Splash's data directory are, which offline checks look in.
     let cachePath: String
     let offlineSplashDataDirectory: String
@@ -105,12 +109,16 @@ struct SettingsDerivedInputs: Equatable, Hashable {
         loopAdapterPath = config.loopAdapterPath
         loraPath = config.loraPath
         chatTemplatePath = config.chatTemplatePath
+        // `--offline` or `HF_HUB_OFFLINE`, as the launcher reads them.
+        let startsOffline = config.startsOffline(process: ProcessInfo.processInfo.environment)
         offline = config.offline
-        offlineModel = config.offline && config.modelSource == .huggingFace ? config.huggingFaceModel : ""
-        offlineRevision = config.offline && config.modelSource == .huggingFace ? config.revision : ""
-        offlineDraftRevision = config.offline && config.usesDraftRepository ? config.draftRevision : ""
+        self.startsOffline = startsOffline
+        offlineModel = startsOffline && config.modelSource == .huggingFace ? config.huggingFaceModel : ""
+        offlineRevision = startsOffline && config.modelSource == .huggingFace ? config.revision : ""
+        cachedDraftRevision = config.usesDraftRepository && (startsOffline || ModelCache.isCommitHash(config.draftRevision))
+            ? config.draftRevision : ""
         cachePath = config.effectiveModelCacheLocation.path
-        offlineSplashDataDirectory = config.offline && config.modelSource == .huggingFace
+        offlineSplashDataDirectory = startsOffline && config.modelSource == .huggingFace
             ? SplashInstallation.configuredDataDirectory(environmentText: config.environment)
             : ""
     }

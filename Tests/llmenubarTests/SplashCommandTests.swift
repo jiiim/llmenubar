@@ -341,6 +341,19 @@ final class SplashCommandTests: XCTestCase {
         )
     }
 
+    func testTheOptionsOfSplash191ReachTheCommandByTheNamesTheEngineTakes() {
+        var config = base()
+        XCTAssertFalse(SplashCommand.arguments(configuration: config).contains("--expert-file-cache"), "the default sends nothing")
+        for (cache, value) in [(ServerConfiguration.ExpertFileCache.on, "on"), (.off, "off")] {
+            config.expertFileCache = cache
+            let arguments = SplashCommand.arguments(configuration: config)
+            XCTAssertEqual(arguments.firstIndex(of: "--expert-file-cache").map { arguments[$0 + 1] }, value)
+        }
+        config.kvFormat = .q4gs32zpf16
+        let arguments = SplashCommand.arguments(configuration: config)
+        XCTAssertEqual(arguments.firstIndex(of: "--kv-format").map { arguments[$0 + 1] }, "q4_gs32_zpf16")
+    }
+
     func testEveryOptionReachesTheCommandInGroupOrder() {
         var config = base()
         config.offline = true
@@ -354,6 +367,7 @@ final class SplashCommandTests: XCTestCase {
         config.pleMemory = "2G"
         config.pleFileCache = .on
         config.expertMemory = "off"
+        config.expertFileCache = .on
         config.sparseKVMemory = "1200M"
         config.weights = .auto
         config.draftRevision = "v1"
@@ -395,7 +409,7 @@ final class SplashCommandTests: XCTestCase {
                 "--allowed-origin", "https://a.example", "--allowed-origin", "*",
                 "--no-webui",
                 "--max-memory", "28G", "--max-context", "100K",
-                "--ple-memory", "2G", "--ple-file-cache", "on", "--expert-memory", "off", "--sparse-kv-memory", "1200M",
+                "--ple-memory", "2G", "--ple-file-cache", "on", "--expert-memory", "off", "--expert-file-cache", "on", "--sparse-kv-memory", "1200M",
                 "--weights", "auto", "--kv-format", "bf16", "--state-format", "bf16", "--cached-states", "exact",
                 "--idle-release", "30m", "--disable-ane", "--activations", "bf16",
                 "--max-cache-disk", "16G", "--max-cache-disk-writes", "200G",

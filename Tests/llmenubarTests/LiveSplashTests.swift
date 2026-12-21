@@ -174,6 +174,8 @@ final class LiveSplashTests: XCTestCase {
         recalibrate.recalibrateANE = true
         var pleFileCache = base
         pleFileCache.pleFileCache = .on
+        var expertFileCache = base
+        expertFileCache.expertFileCache = .on
 
         let cases: [(name: String, config: ServerConfiguration.Config, flag: String,
                      field: ServerConfiguration.Config.Field)] = [
@@ -192,6 +194,7 @@ final class LiveSplashTests: XCTestCase {
             ("sampling defaults", sampling, "--sampling-default", .samplingTemperature),
             ("recalibrate the Neural Engine", recalibrate, "--recalibrate-ane", .recalibrateANE),
             ("PLE file cache", pleFileCache, "--ple-file-cache", .pleFileCache),
+            ("expert file cache", expertFileCache, "--expert-file-cache", .expertFileCache),
             ("LoRA adapter", lora, "--lora", .loraPath),
             ("GPU share", gpuShare, "--gpu-share", .gpuShare),
             ("prompt step time", decodeGap, "--decode-gap", .decodeGap),
@@ -218,6 +221,18 @@ final class LiveSplashTests: XCTestCase {
             "4-bit KV cache on Splash \(derived.build.displayVersion ?? "?"), help lists it: \(listed)"
         )
         XCTAssertEqual(derived.build.supportsNVFP4KV, listed)
+
+        // Muse Glimmer's 4-bit format the same way. A model the app cannot
+        // name is left to Splash, so only the engine's help is in question.
+        var museFourBit = base
+        museFourBit.huggingFaceModel = "unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL"
+        museFourBit.kvFormat = .q4gs32zpf16
+        let q4Listed = derived.build.serveChoices["--kv-format"]?.contains("q4_gs32_zpf16") == true
+        XCTAssertEqual(
+            museFourBit.validationErrors(derived: derived)[.kvFormat] == nil, q4Listed,
+            "Muse Glimmer's 4-bit KV cache on Splash \(derived.build.displayVersion ?? "?"), help lists it: \(q4Listed)"
+        )
+        XCTAssertEqual(derived.build.supportsQ4KV, q4Listed)
     }
 
     /// What the app accepts for the options of 1.7.1 is what Splash's own
@@ -698,6 +713,66 @@ final class LiveSplashTests: XCTestCase {
         }
     }
 
+    /// Splash 1.9.1's values for `--expert-file-cache` and `--kv-format`: the
+    /// app passes exactly the values Splash's parser takes, and flags the 4-bit
+    /// formats only where the engine's help does not list them. An engine
+    /// without `--expert-file-cache` is skipped.
+    ///
+    ///     LLMENUBAR_LIVE_SPLASH=/path/to/splash swift test \
+    ///         --filter LiveSplashTests/testTheOptionsOfSplash191AreTakenAsTheAppSendsThem
+    func testTheOptionsOfSplash191AreTakenAsTheAppSendsThem() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        var base = ServerConfiguration.Config()
+        base.splashPath = splash
+        base.huggingFaceModel = "owner/Muse-Glimmer-1.5-does-not-exist:Q4"
+        base.offline = true
+        base.port = 8_797
+        let derived = SplashDerivedState.compute(for: base)
+        guard derived.build.supports("--expert-file-cache") else { throw XCTSkip("this Splash predates the options of 1.9.1") }
+
+        /// Splash's parser refuses a value with `error: argument`; one it takes
+        /// gets on to the model, which does not exist.
+        func parserRefuses(_ config: ServerConfiguration.Config) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher.executable)
+            process.arguments = launcher.leadingArguments + SplashCommand.arguments(configuration: config)
+            process.environment = SplashCommand.launchEnvironment(configuration: config, launcher: launcher)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return output.contains("error: argument")
+        }
+        func check(_ name: String, _ config: ServerConfiguration.Config, field: ServerConfiguration.Config.Field) throws {
+            let appRefuses = config.validationErrors(derived: derived)[field] != nil
+            XCTAssertEqual(appRefuses, try parserRefuses(config), name)
+        }
+
+        for cache in ServerConfiguration.ExpertFileCache.allCases {
+            var config = base
+            config.expertFileCache = cache
+            try check("expert file cache \(cache)", config, field: .expertFileCache)
+            XCTAssertNil(config.validationErrors(derived: derived)[.expertFileCache], "\(cache)")
+        }
+        XCTAssertTrue(derived.build.supportsQ4KV, "the help lists Muse Glimmer's 4-bit KV cache")
+        for format in [ServerConfiguration.KVFormat.standard, .int8, .bf16, .q4gs32zpf16] {
+            var config = base
+            config.kvFormat = format
+            try check("KV cache \(format) of Muse Glimmer", config, field: .kvFormat)
+            XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "\(format)")
+        }
+        var qwen4 = base
+        qwen4.huggingFaceModel = "owner/Qwen4-35B-A3B-does-not-exist:Q4"
+        qwen4.kvFormat = .nvfp4
+        try check("NVFP4 KV cache of Qwen4", qwen4, field: .kvFormat)
+    }
+
     /// Splash refuses a launch that carries an effort for every request and the
     /// variable for requests that set none, or the reverse. The app drops the
     /// variable of the kind it does not send, so the real parser must get past
@@ -1065,6 +1140,21 @@ final class LiveSplashTests: XCTestCase {
             ("gguf.py", "5a8c14119c538ff28483d2c6a103505c172254eff089043744057fea8c697ff3"),
             ("families.py", "8721753db2907fba1f251fa62460181091c75adffc0c7b4e2f7620653404b39f"),
         ]),
+        // 1.9.1 changed `hub.py` alone, in `take_system_proxy`, which keeps
+        // the entries of the system's proxy exceptions that httpx cannot read
+        // out of `no_proxy`; the reads of `_cached_commits`, `snapshot_of`,
+        // `_keeping_table`, `read_projector` and `selection_link` are as they
+        // were. The other five files are as 1.9.0 has them. `components.py`,
+        // which is not mirrored beyond the draft's file names, checks a
+        // quantized draft's tensors against its `quantization_config`.
+        (SplashVersion(1, 9, 1), [
+            ("hub.py", "8f3125917ae58765fcfb71595bd445dcc69aa7a88163ab4d2d7c088bcb8900b6"),
+            ("upstream.py", "0c3f82b10a31cdb91f0a06a468cacc9881722e0fb184bc2d83a6576645390565"),
+            ("assembly.py", "221c69e681e618ec04cc0adf6a3cd3ea4087ef01d9d64d53d086a7b3a060f1a9"),
+            ("models.py", "97121b1597796bf2ab8567fd53feb5ce2f355ab47cf3bee3d798902c91552b5a"),
+            ("gguf.py", "5a8c14119c538ff28483d2c6a103505c172254eff089043744057fea8c697ff3"),
+            ("families.py", "8721753db2907fba1f251fa62460181091c75adffc0c7b4e2f7620653404b39f"),
+        ]),
     ]
 
     /// The files of the newest recorded release not after `version`: a build
@@ -1162,9 +1252,9 @@ final class LiveSplashTests: XCTestCase {
             XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
         }
         let newest = Self.verifiedSplashFingerprints.map(\.release).max()
-        XCTAssertEqual(newest, SplashVersion(1, 9, 0), "the newest recorded release is the newest verified one")
+        XCTAssertEqual(newest, SplashVersion(1, 9, 1), "the newest recorded release is the newest verified one")
         XCTAssertEqual(
-            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 1)).count,
+            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 2)).count,
             Self.verifiedSplashFingerprints.last?.files.count,
             "a later release is held to the newest recorded files"
         )

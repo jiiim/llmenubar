@@ -48,6 +48,17 @@ enum ModelFamily {
         return !isKnownNonQwen4Name(name)
     }
 
+    /// Whether `config` may use what only Muse Glimmer takes, its 4-bit KV
+    /// cache and its packed INT4 draft: true for known Muse Glimmer models and
+    /// for models whose family cannot be told from their name or local
+    /// metadata, which defer to Splash; false when no model is named or when
+    /// the name identifies another Splash family.
+    static func allowsMuseGlimmerOnly(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
+        guard let name = name(of: config, localIdentity: localIdentity) else { return false }
+        if isMuseGlimmerName(name) { return true }
+        return !isQwen4Name(name) && !isKnownNonQwen4Name(name)
+    }
+
     /// Whether a GGUF model with `architecture` (from `general.architecture` in
     /// its GGUF header) requires a vision projector when not serving text only.
     /// Splash 1.7.8's Qwen families (`qwen35`, `qwen35moe`, `qwen4exp`) require

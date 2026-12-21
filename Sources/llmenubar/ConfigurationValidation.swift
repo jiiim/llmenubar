@@ -16,6 +16,17 @@ struct SplashDerivedState: Equatable, Sendable {
     var modelIssue: SplashModel.LocalModelIssue?
     var visionProjectorIssue: String?
     var draftIssue: String?
+    /// What a draft folder's `config.json` says of its weights.
+    enum DraftQuantization: Equatable, Sendable {
+        /// No `quantization_config`: BF16 weights, which every engine takes.
+        case none
+        /// Meta's packed INT4 assistant of Muse Glimmer, which Splash 1.9.1
+        /// loads: `fractional_q4`, 4 bits, groups of 256, packed.
+        case packedINT4
+        /// Any other quantization, which no Splash release loads in a draft.
+        case other
+    }
+    var draftQuantization = DraftQuantization.none
     var loopAdapterIssue: String?
     var loraIssue: String?
     /// What the engine would fetch from Hugging Face that is not in the cache,
@@ -165,6 +176,29 @@ struct SplashDerivedState: Equatable, Sendable {
             var isDirectory: ObjCBool = false
             if !(FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue) {
                 state.draftIssue = "Choose the folder of a DFlash2 draft."
+            } else {
+                state.draftQuantization = Self.draftQuantization(inFolder: path)
+            }
+        } else if config.usesDraftRepository {
+            // A repository's draft is read from the cache where the cache is
+            // what Splash starts from: at a pinned commit, or offline, by
+            // `--offline` or `HF_HUB_OFFLINE`: from the installation when it
+            // verifies, else from the commit it recorded when it recorded
+            // one, else from the branch. Any other start fetches the
+            // branch's latest, which the cache may not hold, and Splash decides.
+            let repository = config.draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let offline = config.startsOffline(process: ProcessInfo.processInfo.environment)
+            let link = offline ? SplashInstallation.selection(for: config)?.linkPath() : nil
+            // An installation that verifies is started as it is, with the
+            // draft it holds, whatever the configured cache has since gained.
+            if offline, let installed = Self.installedDraftConfig(for: config, build: state.build) {
+                state.draftQuantization = Self.draftQuantization(configPath: installed)
+            } else if SplashModel.isRepositoryID(repository), ModelCache.isCommitHash(config.draftRevision) || offline,
+                      let file = ModelCache.cachedFile(
+                        "config.json", of: repository, revision: config.draftRevision,
+                        installationLink: link, in: config.effectiveModelCacheLocation.path
+                      ) {
+                state.draftQuantization = Self.draftQuantization(configPath: file)
             }
         }
         guard config.modelSource == .local else { return state }
@@ -183,6 +217,51 @@ struct SplashDerivedState: Equatable, Sendable {
             }
         }
         return state
+    }
+
+    /// The `draft/config.json` of the installation an offline start is served
+    /// from, when one verifies: the selection itself, or from Splash 1.8.1 the
+    /// installed base a start with a LoRA adapter or a local draft reuses
+    /// (`SplashInstallation.installedBases`). Touches the disk.
+    static func installedDraftConfig(for config: ServerConfiguration.Config, build: SplashBuild) -> String? {
+        let records = build.assemblyRecords
+        var links: [String] = []
+        if let selection = SplashInstallation.selection(for: config),
+           selection.hasVerifiedAssembly(records: records), let link = selection.linkPath() {
+            links.append(link)
+        }
+        if build.reusesInstalledBaseOffline {
+            links += SplashInstallation.installedBases(for: config)
+                .filter { $0.hasVerifiedAssembly(records: records) }
+                .compactMap { $0.selection.linkPath() }
+        }
+        return links
+            .map { ($0 as NSString).appendingPathComponent("draft/config.json") }
+            .first { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// What the `config.json` in a draft's folder says of its quantization,
+    /// by the test of Splash 1.9.1's installer (`install/components.py`): a
+    /// `quantization_config` of `fractional_q4` with 4 bits, groups of 256 and
+    /// the packed format, or none. A folder without a readable configuration
+    /// holds BF16 weights as far as this can tell.
+    static func draftQuantization(inFolder path: String) -> DraftQuantization {
+        draftQuantization(configPath: (path as NSString).appendingPathComponent("config.json"))
+    }
+
+    /// The same for the `config.json` at `configPath`.
+    static func draftQuantization(configPath: String) -> DraftQuantization {
+        guard let data = FileManager.default.contents(atPath: configPath),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let quantization = json["quantization_config"], !(quantization is NSNull)
+        else { return .none }
+        guard let table = quantization as? [String: Any],
+              table["quant_method"] as? String == "fractional_q4",
+              (table["bits"] as? NSNumber)?.doubleValue == 4,
+              (table["group_size"] as? NSNumber)?.doubleValue == 256,
+              table["format"] == nil || table["format"] is NSNull || table["format"] as? String == "packed"
+        else { return .other }
+        return .packedINT4
     }
 
     /// Run the executable at `path` and report what it is, with the reason it
@@ -258,7 +337,7 @@ extension ServerConfiguration.Config {
         case languageOnly, offline
         case modelCacheDirectory, chatTemplatePath
         case host, port, allowedHosts, allowedOrigins, chatPageEnabled, apiKey, huggingFaceToken
-        case maxMemory, maxContext, pleMemory, pleFileCache, expertMemory, sparseKVMemory, idleRelease
+        case maxMemory, maxContext, pleMemory, pleFileCache, expertMemory, expertFileCache, sparseKVMemory, idleRelease
         case weights, kvFormat, stateFormat, activations, cachedStates, disableANE, recalibrateANE
         case maxCacheDisk, maxCacheDiskWrites, cacheHistorySpacing, persistentCache, cacheDirectory
         case servedModelNames, announceServedName, reasoningEffort, thinkingTokenBudget, thinkingEndText, strictThinking
@@ -267,6 +346,33 @@ extension ServerConfiguration.Config {
         case samplingPresencePenalty, samplingFrequencyPenalty, samplingRepetitionPenalty
         case verifyRows, allowIdleSleep
         case logPath, logMaxSizeMB, environment
+    }
+
+    /// What is wrong with the draft's quantization, as read from its
+    /// `config.json`: the folder's, or the cached repository's.
+    private func draftQuantizationIssue(_ derived: SplashDerivedState) -> String? {
+        switch derived.draftQuantization {
+        case .none:
+            return nil
+        case .packedINT4:
+            if !derived.build.supportsQuantizedDraft {
+                return "This engine loads a BF16 draft only. Update the engine to Splash 1.9.1 or later, or choose a BF16 draft."
+            }
+            // Splash refuses it when it loads the model.
+            if !derived.leavesModelIdentityToSplash,
+               !ModelFamily.allowsMuseGlimmerOnly(self, localIdentity: derived.localModelIdentity) {
+                return "A quantized draft runs on a Muse Glimmer model only. Choose a BF16 draft."
+            }
+            return nil
+        case .other:
+            // An engine before 1.9.1 tests the weights alone, and a later
+            // release may take another quantization, so only a release whose
+            // installer was read is sure.
+            if derived.build.isAtLeast(SplashBuild.quantizedDraftRelease), derived.build.offlineChecksMatch {
+                return "Splash loads a BF16 draft, or Meta's packed INT4 draft on Muse Glimmer. This draft holds another quantization. Choose a BF16 draft."
+            }
+            return nil
+        }
     }
 
     /// Every field the draft gets wrong, with the message for each. Empty means
@@ -318,11 +424,17 @@ extension ServerConfiguration.Config {
         }
         if !draftModel.isEmpty {
             if PathText.isAbsolute(draftModel) {
-                if let issue = derived.draftIssue { fail(.draftModel, issue) }
+                if let issue = derived.draftIssue {
+                    fail(.draftModel, issue)
+                } else if let issue = draftQuantizationIssue(derived) {
+                    fail(.draftModel, issue)
+                }
             } else if modelSource == .local {
                 fail(.draftModel, "Choose the draft folder with the Choose button.")
             } else if !SplashModel.isRepositoryID(draftModel) {
                 fail(.draftModel, "Enter a draft as owner/repo or choose its folder.")
+            } else if let issue = draftQuantizationIssue(derived) {
+                fail(.draftModel, issue)
             }
         }
         if !loopAdapterPath.isEmpty {
@@ -433,7 +545,18 @@ extension ServerConfiguration.Config {
             } else if !derived.leavesModelIdentityToSplash,
                       !ModelFamily.allowsLoopAdapter(self, localIdentity: derived.localModelIdentity) {
                 // Splash refuses it when it starts the model.
-                fail(.kvFormat, "The 4-bit KV cache runs on a Qwen4-35B-A3B model only. Choose another KV cache.")
+                fail(.kvFormat, "The 4-bit (NVFP4) KV cache runs on a Qwen4-35B-A3B model only. Choose another KV cache.")
+            }
+        }
+        // Muse Glimmer's 4-bit format, from Splash 1.9.1: the help's values
+        // decide whether the engine has it.
+        if kvFormat == .q4gs32zpf16 {
+            if !derived.build.supportsQ4KV {
+                fail(.kvFormat, "This engine has no 4-bit KV cache for Muse Glimmer. Update the engine to Splash 1.9.1 or later, or choose another KV cache.")
+            } else if !derived.leavesModelIdentityToSplash,
+                      !ModelFamily.allowsMuseGlimmerOnly(self, localIdentity: derived.localModelIdentity) {
+                // Splash refuses it when it starts the model.
+                fail(.kvFormat, "The 4-bit (INT4) KV cache runs on a Muse Glimmer model only. Choose another KV cache.")
             }
         }
         check(expertMemory, .expertMemory, "Use auto, off, or a size such as 16G.", &errors) {
@@ -657,6 +780,7 @@ extension ServerConfiguration.Config {
         add(.pleMemory, "--ple-memory", when: hasText(pleMemory))
         add(.pleFileCache, "--ple-file-cache", when: pleFileCache != .standard)
         add(.expertMemory, "--expert-memory", when: hasText(expertMemory))
+        add(.expertFileCache, "--expert-file-cache", when: expertFileCache != .standard)
         add(.sparseKVMemory, "--sparse-kv-memory", when: hasText(sparseKVMemory))
         add(.weights, "--weights", when: weights != .standard)
         add(.kvFormat, "--kv-format", when: kvFormat != .standard)

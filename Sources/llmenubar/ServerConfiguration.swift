@@ -84,9 +84,19 @@ final class ServerConfiguration {
     }
 
     /// How the target model's KV cache is stored: Splash's `--kv-format`.
-    /// `nvfp4`, from Splash 1.8.0, is for Qwen4-35B-A3B alone.
+    /// `nvfp4`, from Splash 1.8.0, is for Qwen4-35B-A3B alone, and
+    /// `q4_gs32_zpf16`, from 1.9.1, for Muse Glimmer alone.
     enum KVFormat: String, Codable, CaseIterable, Equatable {
         case standard, int8, bf16, nvfp4
+        case q4gs32zpf16 = "q4_gs32_zpf16"
+        var argument: String? { self == .standard ? nil : rawValue }
+    }
+
+    /// Whether the experts a decode step waits for are read through the macOS
+    /// file cache while they stream from the SSD: Splash's
+    /// `--expert-file-cache`, from 1.9.1. Its default is off.
+    enum ExpertFileCache: String, Codable, CaseIterable, Equatable {
+        case standard, on, off
         var argument: String? { self == .standard ? nil : rawValue }
     }
 
@@ -226,6 +236,7 @@ final class ServerConfiguration {
         var pleMemory = ""
         var pleFileCache: PLEFileCache = .standard
         var expertMemory = ""
+        var expertFileCache: ExpertFileCache = .standard
         var sparseKVMemory = ""
         var weights: Weights = .standard
         var kvFormat: KVFormat = .standard
@@ -871,6 +882,7 @@ extension ServerConfiguration.Config {
         pleMemory = c.value(.pleMemory, d.pleMemory)
         pleFileCache = c.value(.pleFileCache, d.pleFileCache)
         expertMemory = c.value(.expertMemory, d.expertMemory)
+        expertFileCache = c.value(.expertFileCache, d.expertFileCache)
         sparseKVMemory = c.value(.sparseKVMemory, d.sparseKVMemory)
         weights = c.value(.weights, d.weights)
         kvFormat = c.value(.kvFormat, d.kvFormat)

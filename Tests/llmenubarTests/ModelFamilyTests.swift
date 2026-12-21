@@ -307,6 +307,21 @@ final class ModelFamilyTests: XCTestCase {
         XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("incoai/Ornith-1.5-122B-GGUF:UD-Q4_K_M")))
         XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K")))
         XCTAssertFalse(ModelFamily.allowsLoopAdapter(config("")))
+
+        // What only Muse Glimmer takes is refused for the other known families and
+        // left to Splash for a name that places none.
+        XCTAssertTrue(ModelFamily.allowsMuseGlimmerOnly(config("meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K")))
+        XCTAssertTrue(ModelFamily.allowsMuseGlimmerOnly(config("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL")))
+        XCTAssertTrue(ModelFamily.allowsMuseGlimmerOnly(config("mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit")))
+        XCTAssertTrue(ModelFamily.allowsMuseGlimmerOnly(config("team/custom-assistant-GGUF:Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("RecursiveSI/flint-GGUF:Q8_0")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("incoai/Ornith-1.5-122B-GGUF:UD-Q4_K_M")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0")))
+        XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("")))
     }
 
     func testWhatALocalModelIsComesFromWhereItLivesAndWhatItHolds() throws {

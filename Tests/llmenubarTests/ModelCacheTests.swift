@@ -809,7 +809,7 @@ final class ModelCacheTests: XCTestCase {
 
     func testOnlyAnOfflineHubModelAsksAfterSplashsDataFolder() {
         var config = ServerConfiguration.Config()
-        config.environment = "SPLASH_DATA_DIR=/tmp/chosen-data"
+        config.environment = "SPLASH_DATA_DIR=/tmp/chosen-data\nHF_HUB_OFFLINE=0"
         config.huggingFaceModel = "o/m-GGUF:Q4"
         XCTAssertEqual(SettingsDerivedInputs(config).offlineSplashDataDirectory, "")
         config.offline = true

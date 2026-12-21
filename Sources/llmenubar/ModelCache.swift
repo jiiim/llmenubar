@@ -301,6 +301,19 @@ enum ModelCache {
         return roots
     }
 
+    /// The path of `file` in the cached snapshot of `repository` at `revision`
+    /// (the commit a hash names, else the one `refs/<revision>` records), or
+    /// nil when the cache holds no such file. With `installationLink`, the
+    /// commits the installation recorded come before `refs/<revision>`, as
+    /// Splash reads them offline.
+    static func cachedFile(
+        _ file: String, of repository: String, revision: String = "", installationLink: String? = nil, in cache: String
+    ) -> String? {
+        cachedSnapshotRoots(of: repository, revision: revision, installationLink: installationLink, in: cache)
+            .map { "\($0)/\(file)" }
+            .first { FileManager.default.fileExists(atPath: $0) }
+    }
+
     private static func files(inSnapshot root: String) -> [String] {
         let names = FileManager.default.enumerator(atPath: root)?.compactMap { $0 as? String } ?? []
         return names.filter { name in

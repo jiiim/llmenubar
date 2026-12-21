@@ -264,6 +264,21 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(older.decodeGap, "", "a saved configuration without the option reads as default")
     }
 
+    func testTheOptionsOfSplash191AreSavedAndLoaded() throws {
+        for cache in ServerConfiguration.ExpertFileCache.allCases {
+            var config = ServerConfiguration.Config()
+            config.expertFileCache = cache
+            config.kvFormat = .q4gs32zpf16
+            let decoded = try JSONDecoder().decode(ServerConfiguration.Config.self, from: JSONEncoder().encode(config.normalized()))
+            XCTAssertEqual(decoded.expertFileCache, cache)
+            XCTAssertEqual(decoded.kvFormat, .q4gs32zpf16)
+        }
+        let older = try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data("{}".utf8))
+        XCTAssertEqual(older.expertFileCache, .standard, "a saved configuration without the option reads as default")
+        let saved = try JSONDecoder().decode(ServerConfiguration.Config.self, from: Data(#"{"kvFormat": "q4_gs32_zpf16"}"#.utf8))
+        XCTAssertEqual(saved.kvFormat, .q4gs32zpf16, "the format is saved under the name the engine takes")
+    }
+
     func testATildeThatNamesNoHomeIsNotTakenForADraftFolder() {
         var config = ServerConfiguration.Config()
         config.draftModel = "~owner/draft"

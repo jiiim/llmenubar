@@ -1388,6 +1388,461 @@ final class ConfigurationValidationTests: XCTestCase {
         }
     }
 
+    func testMuseGlimmersFourBitKVCacheNeedsSplash191AndAMuseGlimmerModel() {
+        var config = valid()
+        config.huggingFaceModel = "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"
+        config.kvFormat = .q4gs32zpf16
+        XCTAssertEqual(ServerConfiguration.KVFormat.q4gs32zpf16.title, "4-bit (INT4)")
+        XCTAssertEqual(ServerConfiguration.KVFormat.q4gs32zpf16.argument, "q4_gs32_zpf16")
+        XCTAssertNil(config.validationErrors()[.kvFormat], "an engine not inspected")
+
+        let flags: Set<String> = ["--model", "--port", "--host", "--kv-format"]
+        var derived = SplashDerivedState()
+        // Before 1.9.1, with or without the list the help gives.
+        derived.build = SplashBuild(identity: .splash(version: "1.9.0"), serveFlags: flags)
+        XCTAssertTrue(config.validationErrors(derived: derived)[.kvFormat]?.contains("Splash 1.9.1") == true)
+        derived.build = SplashBuild(
+            identity: .splash(version: "1.9.0"), serveFlags: flags,
+            serveChoices: ["--kv-format": ["int8", "bf16", "nvfp4"]]
+        )
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.kvFormat], "1.8.0 and later list nvfp4 only")
+        derived.build = SplashBuild(identity: .splash(version: "1.9.0-12-gabcdef0"), serveFlags: flags)
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.kvFormat], "a build before 1.9.1 may lack it")
+        // From 1.9.1, by the release or by the help.
+        derived.build = SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat])
+        derived.build = SplashBuild(
+            identity: .splash(version: "1.9.0-12-gabcdef0"), serveFlags: flags,
+            serveChoices: ["--kv-format": ["int8", "bf16", "nvfp4", "q4_gs32_zpf16"]]
+        )
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "its help lists it")
+        derived.build = SplashBuild(identity: .splash(version: "source checkout"), serveFlags: flags)
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "a checkout is left to Splash")
+
+        // Each family of the other kinds is refused, as is NVFP4 for Muse Glimmer.
+        derived.build = SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: flags)
+        for model in ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M",
+                      "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M", "unsloth/Qwen3.8-Flash-Next-GGUF:Q8_0",
+                      "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0"] {
+            config.huggingFaceModel = model
+            XCTAssertTrue(
+                config.validationErrors(derived: derived)[.kvFormat]?.contains("Muse Glimmer") == true,
+                model
+            )
+        }
+        config.huggingFaceModel = "team/custom-assistant-GGUF:Q4_K_M"
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "a name Splash alone can place")
+        config.huggingFaceModel = "unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL"
+        XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat])
+        config.kvFormat = .nvfp4
+        XCTAssertTrue(config.validationErrors(derived: derived)[.kvFormat]?.contains("Qwen4-35B-A3B") == true)
+    }
+
+    func testTheExpertFileCacheNeedsSplash191() {
+        XCTAssertEqual(ServerConfiguration.ExpertFileCache.standard.argument, nil)
+        XCTAssertEqual(ServerConfiguration.ExpertFileCache.on.argument, "on")
+        XCTAssertEqual(ServerConfiguration.ExpertFileCache.off.argument, "off")
+        XCTAssertEqual(SettingsPane.containing(.expertFileCache), .memory)
+
+        var config = valid()
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.9.0"), serveFlags: ["--model", "--port", "--host", "--expert-memory"])
+        XCTAssertNil(config.validationErrors(derived: derived)[.expertFileCache], "left at the engine's default it asks for nothing")
+        config.expertFileCache = .on
+        XCTAssertTrue(config.validationErrors(derived: derived)[.expertFileCache]?.contains("--expert-file-cache") == true)
+        config.expertFileCache = .off
+        XCTAssertNotNil(config.validationErrors(derived: derived)[.expertFileCache], "off is a setting the engine must have")
+        derived.build = SplashBuild(
+            identity: .splash(version: "1.9.1"), serveFlags: ["--model", "--port", "--host", "--expert-file-cache"]
+        )
+        XCTAssertNil(config.validationErrors(derived: derived)[.expertFileCache])
+        config.expertFileCache = .on
+        XCTAssertNil(config.validationErrors(derived: derived)[.expertFileCache])
+        XCTAssertNil(config.validationErrors()[.expertFileCache], "an engine not inspected")
+    }
+
+    func testAQuantizedDraftNeedsSplash191AndAMuseGlimmerModel() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-draft-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func folder(_ name: String, config text: String?) throws -> String {
+            let url = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            if let text { try Data(text.utf8).write(to: url.appendingPathComponent("config.json")) }
+            return url.path
+        }
+        let packed = try folder("int4", config: #"{"architectures": ["DFlash2DraftModel"], "quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 256}}"#)
+        let plain = try folder("bf16", config: #"{"architectures": ["DFlash2DraftModel"]}"#)
+        let nulled = try folder("null", config: #"{"architectures": ["DFlash2DraftModel"], "quantization_config": null}"#)
+        let explicitFormat = try folder("explicit", config: #"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4.0, "group_size": 256, "format": "packed"}}"#)
+        let otherKinds = try [
+            #"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 128}}"#,
+            #"{"quantization_config": {"quant_method": "fractional_q4", "bits": 8, "group_size": 256}}"#,
+            #"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 256, "format": "loose"}}"#,
+            #"{"quantization_config": {"quant_method": "nvfp4", "bits": 4, "group_size": 16}}"#,
+            #"{"quantization_config": {"bits": 4, "group_size": 256}}"#,
+            #"{"quantization_config": {"quant_method": "fractional_q4", "bits": "4", "group_size": 256}}"#,
+            #"{"quantization_config": {}}"#,
+            #"{"quantization_config": "int4"}"#,
+        ].enumerated().map { try folder("other\($0.offset)", config: $0.element) }
+        let unreadable = try folder("broken", config: "not json")
+        let missing = try folder("none", config: nil)
+        XCTAssertEqual(SplashDerivedState.draftQuantization(inFolder: packed), .packedINT4)
+        XCTAssertEqual(SplashDerivedState.draftQuantization(inFolder: explicitFormat), .packedINT4, "4.0 bits and the packed format")
+        for path in [plain, nulled, unreadable, missing] {
+            XCTAssertEqual(SplashDerivedState.draftQuantization(inFolder: path), .none, path)
+        }
+        for path in otherKinds {
+            XCTAssertEqual(SplashDerivedState.draftQuantization(inFolder: path), .other, path)
+        }
+
+        var config = valid()
+        config.huggingFaceModel = "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"
+        config.draftModel = packed
+        let flags: Set<String> = ["--model", "--port", "--host", "--draft-model"]
+        func derived(_ version: String) -> SplashDerivedState {
+            SplashDerivedState.compute(for: config) { _ in
+                (SplashBuild(identity: .splash(version: version), serveFlags: flags), nil)
+            }
+        }
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .packedINT4, "the folder's configuration is read")
+        config.draftModel = plain
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .none)
+        config.draftModel = packed
+
+        // An engine before 1.9.1 takes BF16 weights only.
+        XCTAssertTrue(config.validationErrors(derived: derived("1.9.0"))[.draftModel]?.contains("Splash 1.9.1") == true)
+        XCTAssertNotNil(config.validationErrors(derived: derived("1.9.0-12-gabcdef0"))[.draftModel], "a build before 1.9.1")
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.1"))[.draftModel])
+        XCTAssertNil(config.validationErrors(derived: derived("source checkout"))[.draftModel], "a checkout is left to Splash")
+        XCTAssertNil(config.validationErrors()[.draftModel], "an engine not inspected")
+        config.draftModel = plain
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.draftModel], "a BF16 draft is as it was")
+
+        // Another quantization no release loads: 1.9.1 refuses it for any
+        // model, an earlier engine tests the weights and decides itself.
+        config.draftModel = otherKinds[3]
+        XCTAssertTrue(config.validationErrors(derived: derived("1.9.1"))[.draftModel]?.contains("another quantization") == true)
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.1-3-gabcdef0"))[.draftModel], "a build between releases")
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.2"))[.draftModel], "a release not read may take more")
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.draftModel], "an earlier engine decides")
+        XCTAssertNil(config.validationErrors(derived: derived("source checkout"))[.draftModel], "a checkout is left to Splash")
+        XCTAssertNil(config.validationErrors()[.draftModel], "an engine not inspected")
+
+        // Only Muse Glimmer loads one.
+        config.draftModel = packed
+        for model in ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M",
+                      "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M"] {
+            config.huggingFaceModel = model
+            XCTAssertTrue(
+                config.validationErrors(derived: derived("1.9.1"))[.draftModel]?.contains("Muse Glimmer") == true,
+                model
+            )
+        }
+        config.huggingFaceModel = "team/custom-assistant-GGUF:Q4_K_M"
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.1"))[.draftModel], "a name Splash alone can place")
+        var left = derived("1.9.1")
+        left.leavesModelIdentityToSplash = true
+        config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        XCTAssertNil(config.validationErrors(derived: left)[.draftModel], "a local model's family is left to Splash")
+    }
+
+    func testACachedRepositoryDraftIsCheckedLikeADraftFolder() throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-hub-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        func place(_ configuration: String, ref: Bool = false) throws {
+            let root = cache.appendingPathComponent("models--\(draft.replacingOccurrences(of: "/", with: "--"))")
+            let snapshot = root.appendingPathComponent("snapshots/\(commit)")
+            try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+            try Data(configuration.utf8).write(to: snapshot.appendingPathComponent("config.json"))
+            try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+            if ref {
+                try FileManager.default.createDirectory(at: root.appendingPathComponent("refs"), withIntermediateDirectories: true)
+                try Data(commit.utf8).write(to: root.appendingPathComponent("refs/main"))
+            }
+        }
+        let packed = #"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 256}}"#
+        var config = valid()
+        config.environment = "HF_HUB_OFFLINE=0"
+        config.huggingFaceModel = "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K"
+        config.draftModel = draft
+        config.draftRevision = commit
+        config.modelCacheDirectory = cache.path
+        let flags: Set<String> = ["--model", "--port", "--host", "--draft-model", "--draft-revision"]
+        func derived(_ version: String) -> SplashDerivedState {
+            SplashDerivedState.compute(for: config) { _ in
+                (SplashBuild(identity: .splash(version: version), serveFlags: flags), nil)
+            }
+        }
+        func error(_ version: String) -> String? { config.validationErrors(derived: derived(version))[.draftModel] }
+
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .none, "nothing cached at that commit")
+        try place(packed)
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .packedINT4)
+        XCTAssertNil(error("1.9.1"))
+        XCTAssertTrue(error("1.9.0")?.contains("Splash 1.9.1") == true, "an engine before 1.9.1")
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        XCTAssertTrue(error("1.9.1")?.contains("Muse Glimmer") == true, "another family")
+
+        // Another quantization, as the folder's is.
+        try place(#"{"quantization_config": {"quant_method": "nvfp4", "bits": 4, "group_size": 16}}"#)
+        XCTAssertTrue(error("1.9.1")?.contains("another quantization") == true)
+        XCTAssertNil(error("1.9.2"), "a release not read may take more")
+
+        // Without a pinned commit the start fetches the branch's latest, which
+        // the cache may not hold; offline it starts from what the cache holds.
+        try place(packed, ref: true)
+        config.draftRevision = ""
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .none)
+        XCTAssertNil(error("1.9.1"))
+        config.offline = true
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .packedINT4)
+        XCTAssertTrue(error("1.9.1")?.contains("Muse Glimmer") == true)
+
+        // The variable starts Splash offline as the switch does.
+        config.offline = false
+        config.environment = "HF_HUB_OFFLINE=1"
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .packedINT4)
+        XCTAssertTrue(error("1.9.1")?.contains("Muse Glimmer") == true)
+        config.environment = "HF_HUB_OFFLINE=0"
+        XCTAssertEqual(derived("1.9.1").draftQuantization, .none, "the settings beat what the app inherited")
+    }
+
+    /// Offline, Splash starts the draft the installation recorded, not what
+    /// `refs/main` has moved to since.
+    func testAnOfflineRepositoryDraftIsTheInstallationsOwnRevision() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-pin-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent("hub")
+        let splashData = root.appendingPathComponent("splash-data")
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let installed = "0123456789abcdef0123456789abcdef01234567"
+        let newer = "89abcdef0123456789abcdef0123456789abcdef"
+        let folder = cache.appendingPathComponent("models--meta-models--Muse-Glimmer-1.5-30B-INT4-assistant")
+        for (commit, configuration) in [(installed, "{}"),
+                                        (newer, #"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 256}}"#)] {
+            let snapshot = folder.appendingPathComponent("snapshots/\(commit)")
+            try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+            try Data(configuration.utf8).write(to: snapshot.appendingPathComponent("config.json"))
+            try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(newer.utf8).write(to: folder.appendingPathComponent("refs/main"))
+
+        var config = valid()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.draftModel = draft
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        config.offline = true
+        @Sendable func build(_ version: String) -> (SplashBuild, String?) {
+            (SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--draft-model"]), nil)
+        }
+        let withoutRecord = SplashDerivedState.compute(for: config) { _ in build("1.9.1") }
+        XCTAssertEqual(withoutRecord.draftQuantization, .packedINT4, "no installation: the branch's commit")
+
+        let modelsDir = splashData.appendingPathComponent("models")
+        let link = try XCTUnwrap(SplashInstallation.selectionLink(
+            modelsDirectory: modelsDir.path, model: config.huggingFaceModel, draftModel: draft
+        ))
+        let assembly = modelsDir.appendingPathComponent(".resolved/assembly1")
+        try FileManager.default.createDirectory(at: assembly, withIntermediateDirectories: true)
+        let record: [String: Any] = [
+            "version": 1,
+            "sources": ["draft": ["repo": draft, "revision": installed]],
+        ]
+        try JSONSerialization.data(withJSONObject: record).write(to: assembly.appendingPathComponent("model.json"))
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: link).deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: assembly.path)
+
+        let withRecord = SplashDerivedState.compute(for: config) { _ in build("1.9.1") }
+        XCTAssertEqual(withRecord.draftQuantization, .none, "the installation's own commit")
+        XCTAssertNil(config.validationErrors(derived: withRecord)[.draftModel])
+    }
+
+    /// A verified installation is started as it is: its own draft, whatever
+    /// the configured cache has gained since it was made.
+    func testAVerifiedInstallationKeepsItsOwnDraftWhenTheCacheChanges() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-kept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("new-cache")
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let newer = "89abcdef0123456789abcdef0123456789abcdef"
+        let folder = cache.appendingPathComponent("models--meta-models--Muse-Glimmer-1.5-30B-INT4-assistant")
+        let snapshot = folder.appendingPathComponent("snapshots/\(newer)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data(#"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 256}}"#.utf8)
+            .write(to: snapshot.appendingPathComponent("config.json"))
+        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(newer.utf8).write(to: folder.appendingPathComponent("refs/main"))
+
+        var config = valid()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.draftModel = draft
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        config.offline = true
+        @Sendable func build() -> (SplashBuild, String?) {
+            (SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: ["--model", "--port", "--host", "--draft-model"]), nil)
+        }
+        XCTAssertEqual(SplashDerivedState.compute(for: config) { _ in build() }.draftQuantization, .packedINT4,
+                       "no installation: the cache's draft")
+
+        // An installation made earlier, with a BF16 draft, in another cache.
+        let kept = root.appendingPathComponent("old-files")
+        try installAssembly(
+            splashData: splashData, files: kept, id: "assembly1", model: config.huggingFaceModel, draft: draft, draftConfig: "{}"
+        )
+
+        let derived = SplashDerivedState.compute(for: config) { _ in build() }
+        XCTAssertEqual(derived.draftQuantization, .none, "the installation's own draft")
+        XCTAssertNil(config.validationErrors(derived: derived)[.draftModel])
+
+        // Once its files are gone it no longer verifies, and the cache decides.
+        try FileManager.default.removeItem(at: kept)
+        XCTAssertEqual(SplashDerivedState.compute(for: config) { _ in build() }.draftQuantization, .packedINT4)
+    }
+
+    /// A verified assembly under `splashData/models`, linked as the selection of
+    /// `model` with `draft` (and the text-only or full tower as `languageOnly`
+    /// says), holding a target and a draft whose `config.json` is `draftConfig`.
+    /// Its files are real ones under `files`, which the assembly records.
+    private func installAssembly(
+        splashData: URL, files kept: URL, id: String, model: String, languageOnly: Bool = false,
+        draft: String, draftConfig: String
+    ) throws {
+        let modelsDir = splashData.appendingPathComponent("models")
+        let link = try XCTUnwrap(SplashInstallation.selectionLink(
+            modelsDirectory: modelsDir.path, model: model, languageOnly: languageOnly, draftModel: draft
+        ))
+        let assembly = modelsDir.appendingPathComponent(".resolved/\(id)")
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        var files: [String: Any] = [:]
+        for (name, text) in [("target/model-Q4.gguf", "gguf-bytes"), ("draft/config.json", draftConfig)] {
+            let real = kept.appendingPathComponent("\(id)-" + name.replacingOccurrences(of: "/", with: "-"))
+            try Data(text.utf8).write(to: real)
+            let place = assembly.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: place.path, withDestinationPath: real.path)
+            var recorded = stat()
+            XCTAssertEqual(stat(place.path, &recorded), 0)
+            files[name] = [
+                "path": real.path,
+                "bytes": text.utf8.count,
+                "mtime_ns": Int64(recorded.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_mtimespec.tv_nsec),
+                "ctime_ns": Int64(recorded.st_ctimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_ctimespec.tv_nsec),
+                "digest": String(repeating: "b", count: 40),
+            ]
+        }
+        let manifest: [String: Any] = [
+            "version": 1,
+            "model": model,
+            "family": "Qwen4-35B-A3B",
+            "target_format": "gguf",
+            "vision_format": "none",
+            "metadata": String(repeating: "a", count: 64),
+            "sources": [
+                "target": ["repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+                "draft": ["repo": draft, "revision": "0123456789abcdef0123456789abcdef01234567"],
+            ],
+            "files": files,
+        ]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: assembly.appendingPathComponent("model.json"))
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: link).deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: assembly.path)
+    }
+
+    /// A start with a LoRA adapter serves the full installation as installed,
+    /// with its draft, when it serves text only and only the full one exists.
+    func testAnInstalledBaseKeepsItsOwnDraftForATextOnlyLoRAStart() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-lora-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let newer = "89abcdef0123456789abcdef0123456789abcdef"
+        let folder = cache.appendingPathComponent("models--meta-models--Muse-Glimmer-1.5-30B-INT4-assistant")
+        let snapshot = folder.appendingPathComponent("snapshots/\(newer)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data(#"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 256}}"#.utf8)
+            .write(to: snapshot.appendingPathComponent("config.json"))
+        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(newer.utf8).write(to: folder.appendingPathComponent("refs/main"))
+        let adapter = root.appendingPathComponent("adapter")
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+
+        var config = valid()
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.draftModel = draft
+        config.languageOnly = true
+        config.loraPath = adapter.path
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)"
+        @Sendable func build(_ version: String) -> (SplashBuild, String?) {
+            (SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--draft-model"]), nil)
+        }
+        let kept = root.appendingPathComponent("old-files")
+        try installAssembly(
+            splashData: splashData, files: kept, id: "full", model: config.huggingFaceModel, draft: draft, draftConfig: "{}"
+        )
+        for offline in [(true, ""), (false, "HF_HUB_OFFLINE=1")] {
+            config.offline = offline.0
+            config.environment = "SPLASH_DATA_DIR=\(splashData.path)\n\(offline.1)"
+            let derived = SplashDerivedState.compute(for: config) { _ in build("1.9.1") }
+            XCTAssertEqual(derived.draftQuantization, .none, "the full installation's own draft, offline \(offline)")
+            XCTAssertNil(config.validationErrors(derived: derived)[.draftModel])
+            // Before 1.8.1 the base is not reused, and the cache's draft is read.
+            let older = SplashDerivedState.compute(for: config) { _ in build("1.8.0") }
+            XCTAssertEqual(older.draftQuantization, .packedINT4, "an engine that reuses no base")
+        }
+    }
+
+    func testTheEnvironmentVariableForOfflineIsAnInputOfTheDerivedRefresh() {
+        var config = ServerConfiguration.Config()
+        config.environment = "HF_HUB_OFFLINE=0"
+        config.draftModel = "o/draft"
+        config.draftRevision = ""
+        let before = SettingsDerivedInputs(config)
+        config.environment = "HF_HUB_OFFLINE=1"
+        XCTAssertNotEqual(SettingsDerivedInputs(config), before, "it reads the cached draft instead of leaving it to Splash")
+    }
+
+    func testTheSwitchIsAnInputOfTheDerivedRefreshWhereTheVariableAlreadyWorksOffline() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "o/m-GGUF:Q4"
+        config.environment = "HF_HUB_OFFLINE=1"
+        let before = SettingsDerivedInputs(config)
+        config.offline = true
+        XCTAssertNotEqual(SettingsDerivedInputs(config), before, "the missing-model warning follows the switch")
+    }
+
+    func testAPinnedDraftCommitIsAnInputOfTheDerivedRefreshOnline() {
+        var config = ServerConfiguration.Config()
+        config.environment = "HF_HUB_OFFLINE=0"
+        config.huggingFaceModel = "o/m-GGUF:Q4"
+        config.draftModel = "o/draft"
+        config.draftRevision = ""
+        let unpinned = SettingsDerivedInputs(config)
+        config.draftRevision = "main"
+        XCTAssertEqual(SettingsDerivedInputs(config), unpinned, "a branch name is not read online")
+        config.draftRevision = "0123456789abcdef0123456789abcdef01234567"
+        let pinned = SettingsDerivedInputs(config)
+        XCTAssertNotEqual(pinned, unpinned)
+        config.draftRevision = "89abcdef0123456789abcdef0123456789abcdef"
+        XCTAssertNotEqual(SettingsDerivedInputs(config), pinned)
+        config.environment = "HF_HUB_OFFLINE=1"
+        config.draftRevision = "main"
+        XCTAssertNotEqual(SettingsDerivedInputs(config), unpinned, "the variable reads the branch offline")
+    }
+
     func testTheFourBitKVCacheNeedsSplash180AndAQwen4Model() {
         var config = valid()
         config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"

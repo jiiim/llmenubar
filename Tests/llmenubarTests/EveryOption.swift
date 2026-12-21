@@ -21,6 +21,7 @@ enum EveryOption {
             config.pleMemory = "4G"
             config.pleFileCache = .on
             config.expertMemory = "8G"
+            config.expertFileCache = .on
             config.sparseKVMemory = "2G"
             config.weights = .auto
             config.kvFormat = .bf16

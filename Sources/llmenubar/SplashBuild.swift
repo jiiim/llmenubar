@@ -109,7 +109,7 @@ struct SplashBuild: Equatable, Sendable {
     /// The Splash releases whose offline rules and installed-model layout the
     /// offline checks were read from. A later release may have changed either,
     /// so for any other build those checks stay silent and Splash decides.
-    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2", "1.9.0"]
+    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2", "1.9.0", "1.9.1"]
 
     /// Whether the offline checks (what is downloaded, and so what Apply
     /// refuses while working offline) match this build. False for a build
@@ -160,6 +160,29 @@ struct SplashBuild: Equatable, Sendable {
         if let values = serveChoices["--kv-format"] { return values.contains("nvfp4") }
         return version == nil || isAtLeast(Self.nvfp4KVRelease)
     }
+
+    /// The release that added `--kv-format q4_gs32_zpf16`, Muse Glimmer's
+    /// 4-bit KV cache, for an engine whose help lists no values for
+    /// `--kv-format`.
+    static let q4KVRelease = SplashVersion(1, 9, 1)
+
+    /// Whether `--kv-format` takes `q4_gs32_zpf16`, as `supportsNVFP4KV` is
+    /// decided: by the help's values, else by the release number, and an
+    /// engine whose release is not known is given the benefit of the doubt.
+    var supportsQ4KV: Bool {
+        if let values = serveChoices["--kv-format"] { return values.contains("q4_gs32_zpf16") }
+        return version == nil || isAtLeast(Self.q4KVRelease)
+    }
+
+    /// Whether `--draft-model` takes a quantized draft, Meta's packed INT4
+    /// assistant of Muse Glimmer, which Splash 1.9.1 added. Before it a draft
+    /// held BF16 weights only. The help names no values to read, so the
+    /// release number decides, and an engine whose release is not known is
+    /// given the benefit of the doubt; the launch reports a draft it refuses.
+    var supportsQuantizedDraft: Bool { version == nil || isAtLeast(Self.quantizedDraftRelease) }
+
+    /// The release that added the packed INT4 draft.
+    static let quantizedDraftRelease = SplashVersion(1, 9, 1)
 
     /// The release that made `--strict-thinking` take `auto` and `off`, for an
     /// engine whose help lists no values for it.

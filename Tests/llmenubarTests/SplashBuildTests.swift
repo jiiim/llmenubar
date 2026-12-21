@@ -121,6 +121,48 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertEqual(SplashBuild.unknown.sharedTableRule, .bf16First)
     }
 
+    func testTheHelpDecidesWhetherTheKVCacheTakesMuseGlimmersFourBitFormat() {
+        func build(_ version: String, _ choices: [String: Set<String>] = [:]) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--kv-format"], serveChoices: choices)
+        }
+        let withQ4: [String: Set<String>] = ["--kv-format": ["int8", "bf16", "nvfp4", "q4_gs32_zpf16"]]
+        let without: [String: Set<String>] = ["--kv-format": ["int8", "bf16", "nvfp4"]]
+        XCTAssertTrue(build("1.9.0-12-gabcdef0", withQ4).supportsQ4KV, "a build between releases that has it")
+        XCTAssertTrue(build("1.9.1", withQ4).supportsQ4KV)
+        XCTAssertFalse(build("1.9.0", without).supportsQ4KV)
+        XCTAssertFalse(build("1.9.2", without).supportsQ4KV, "the list decides over the number")
+        // No list: the release number stands for it.
+        XCTAssertFalse(build("1.9.0").supportsQ4KV)
+        XCTAssertFalse(build("1.9.0-12-gabcdef0").supportsQ4KV)
+        XCTAssertTrue(build("1.9.1").supportsQ4KV)
+        XCTAssertTrue(build("source checkout").supportsQ4KV, "a release not known is left to Splash")
+        XCTAssertTrue(SplashBuild.unknown.supportsQ4KV)
+        // The help of 1.9.1 lists it in braces, as the usage and the option do.
+        let help = """
+        usage: splash serve [--kv-format {int8,bf16,nvfp4,q4_gs32_zpf16}]
+          --kv-format {int8,bf16,nvfp4,q4_gs32_zpf16}
+                                target KV cache storage (default: int8)
+          --expert-file-cache {off,on}
+                                whether the reads of streamed experts
+        """
+        let choices = SplashBuild.parseServeChoices(fromHelp: help)
+        XCTAssertEqual(choices["--kv-format"], ["int8", "bf16", "nvfp4", "q4_gs32_zpf16"])
+        XCTAssertEqual(choices["--expert-file-cache"], ["off", "on"])
+        XCTAssertTrue(SplashBuild.parseServeFlags(fromHelp: help).contains("--expert-file-cache"))
+    }
+
+    func testAQuantizedDraftComesWithSplash191() {
+        func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--draft-model"])
+        }
+        XCTAssertFalse(build("1.9.0").supportsQuantizedDraft)
+        XCTAssertFalse(build("1.9.0-12-gabcdef0").supportsQuantizedDraft, "a build before the release")
+        XCTAssertFalse(build("1.6.1").supportsQuantizedDraft)
+        XCTAssertTrue(build("1.9.1").supportsQuantizedDraft)
+        XCTAssertTrue(build("source checkout").supportsQuantizedDraft, "a release not known is left to Splash")
+        XCTAssertTrue(SplashBuild.unknown.supportsQuantizedDraft)
+    }
+
     func testTheHelpDecidesWhetherTheKVCacheTakesNVFP4() {
         func build(_ version: String, _ choices: [String: Set<String>] = [:]) -> SplashBuild {
             SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--kv-format"], serveChoices: choices)
@@ -287,7 +329,8 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(build("source checkout").supportsQueueSizeAuto, "a release not known is left to Splash")
         XCTAssertTrue(SplashBuild.unknown.supportsQueueSizeAuto)
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.0"), serveFlags: []).offlineChecksMatch)
-        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: []).offlineChecksMatch)
+        XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: []).offlineChecksMatch)
+        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: []).offlineChecksMatch)
     }
 
     func testInspectingASplashReadsTheLimitsOfItsHelp() throws {

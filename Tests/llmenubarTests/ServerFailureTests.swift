@@ -184,6 +184,10 @@ final class ServerFailureTests: XCTestCase {
             ("cannot resolve owner/repo: HF_HUB_OFFLINE is set; the Hub cache records no commit for the default branch", .model),
             ("Invalid server configuration: This engine has no --strict-thinking option. Update the engine, or clear this setting.", .requests),
             ("The 4-bit KV cache runs on a Qwen4-35B-A3B model only. Choose another KV cache.", .memory),
+            ("The 4-bit (INT4) KV cache runs on a Muse Glimmer model only. Choose another KV cache.", .memory),
+            ("This engine has no 4-bit KV cache for Muse Glimmer. Update the engine to Splash 1.9.1 or later, or choose another KV cache.", .memory),
+            ("Invalid server configuration: This engine has no --expert-file-cache option. Update the engine, or clear this setting.", .memory),
+            ("A quantized draft runs on a Muse Glimmer model only. Choose a BF16 draft.", .model),
         ]
         for (message, pane) in cases {
             XCTAssertEqual(ServerLaunchFailure(message: message, source: .manual).settingsDestination, pane, message)
