@@ -73,6 +73,9 @@ test "$(plutil -extract CFBundleIdentifier raw "$plist_path")" = "$identifier"
 test "$(plutil -extract CFBundleShortVersionString raw "$plist_path")" = "$version"
 test "$(plutil -extract CFBundleVersion raw "$plist_path")" = "$build_number"
 test "$(lipo -archs "$executable_path")" = arm64
+test "$(plutil -extract NSAppleScriptEnabled raw "$plist_path")" = true
+test "$(plutil -extract OSAScriptingDefinition raw "$plist_path")" = LLMenuBar.sdef
+test -s "$app_path/Contents/Resources/LLMenuBar.sdef"
 
 codesign --verify --deep --strict --verbose=2 "$app_path"
 

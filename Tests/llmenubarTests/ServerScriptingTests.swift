@@ -77,6 +77,21 @@ final class ServerScriptingTests: XCTestCase {
         XCTAssertEqual(ServerScripting.detail(.running(pid: 7)), "")
     }
 
+    func testTheSdefNamesTheCommandClassesTheAppDefines() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/LLMenuBar.sdef")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        for name in ["LLMBStartServerCommand", "LLMBStopServerCommand", "LLMBRestartServerCommand"] {
+            XCTAssertTrue(text.contains("class=\"\(name)\""))
+            XCTAssertNotNil(NSClassFromString(name), "\(name) is not an Objective-C class of the app")
+        }
+        for key in ["serverStatus", "serverDetail"] {
+            XCTAssertTrue(text.contains("key=\"\(key)\""))
+            XCTAssertTrue(NSApplication.instancesRespond(to: Selector((key))))
+        }
+    }
+
     // MARK: - Against a manager
 
     @MainActor

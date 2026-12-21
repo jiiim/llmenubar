@@ -28,9 +28,13 @@
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleScriptEnabled</key>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© James Martin</string>
+	<key>OSAScriptingDefinition</key>
+	<string>LLMenuBar.sdef</string>
 </dict>
 </plist>

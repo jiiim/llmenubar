@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<!--
+SPDX-FileCopyrightText: Copyright James Martin
+SPDX-License-Identifier: MIT
+-->
+<dictionary title="LLMenuBar Terminology">
+    <suite name="LLMenuBar Suite" code="LLMB" description="Start, stop and restart the server LLMenuBar manages.">
+        <command name="start server" code="LLMBStrt" description="Start the server with the applied settings. Returns when the start is accepted; poll server status for running.">
+            <cocoa class="LLMBStartServerCommand"/>
+        </command>
+        <command name="stop server" code="LLMBStop" description="Stop the server. Returns when it has stopped.">
+            <cocoa class="LLMBStopServerCommand"/>
+        </command>
+        <command name="restart server" code="LLMBRest" description="Restart a running server, or start a stopped one. Returns when the restart is accepted.">
+            <cocoa class="LLMBRestartServerCommand"/>
+        </command>
+        <class name="application" code="capp" description="LLMenuBar.">
+            <cocoa class="NSApplication"/>
+            <property name="server status" code="LMsS" type="text" access="r"
+                description="One of stopped, starting, restarting, running, stopping or error.">
+                <cocoa key="serverStatus"/>
+            </property>
+            <property name="server detail" code="LMsD" type="text" access="r"
+                description="The error message while the server status is error, else empty.">
+                <cocoa key="serverDetail"/>
+            </property>
+        </class>
+    </suite>
+</dictionary>

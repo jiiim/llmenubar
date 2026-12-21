@@ -57,6 +57,9 @@ mkdir -p -- "$output_app/Contents/MacOS" "$output_app/Contents/Resources"
 ditto "$executable_path" "$bundle_executable"
 ditto Resources/Info.plist "$bundle_plist"
 ditto Resources/AppIcon.icns "$output_app/Contents/Resources/AppIcon.icns"
+# The scripting dictionary: Info.plist names it, so a script can start, stop and
+# restart the server.
+ditto Resources/LLMenuBar.sdef "$output_app/Contents/Resources/LLMenuBar.sdef"
 # The MIT notice must accompany every copy of the binary, and the trademark
 # notice covers what the license does not (the name and the logo).
 ditto LICENSE "$output_app/Contents/Resources/LICENSE.txt"
@@ -65,6 +68,7 @@ ditto LICENSE "$output_app/Contents/Resources/LICENSE.txt"
 fold -s -w 78 TRADEMARKS.md | sed 's/ *$//' > "$output_app/Contents/Resources/TRADEMARKS.txt"
 test -s "$output_app/Contents/Resources/LICENSE.txt"
 test -s "$output_app/Contents/Resources/TRADEMARKS.txt"
+test -s "$output_app/Contents/Resources/LLMenuBar.sdef"
 
 plutil -replace CFBundleIdentifier -string "$bundle_id" "$bundle_plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$bundle_plist"
@@ -88,6 +92,8 @@ require_plist_value CFBundleVersion "$build_number"
 require_plist_value CFBundleExecutable llmenubar
 require_plist_value LSMinimumSystemVersion "$minimum_system_version"
 require_plist_value LSArchitectureRequired arm64
+require_plist_value NSAppleScriptEnabled true
+require_plist_value OSAScriptingDefinition LLMenuBar.sdef
 
 architectures=$(lipo -archs "$bundle_executable")
 if [[ "$architectures" != arm64 ]]; then
