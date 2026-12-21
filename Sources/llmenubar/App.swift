@@ -44,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var initialSetupWindowController: InitialSetupWindowController?
     private var initialSetupCompleted = false
     private var notificationAuthorizationRequested = false
+    /// A SIGTERM quits as the menu's Quit does, without its confirmation, so
+    /// the server stops with the app.
+    private var terminationSignal: TerminationSignal?
 
     static func main() {
         let application = NSApplication.shared
@@ -69,6 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         // Cmd-Tab can find the app, and back once the last window closes.
         NSApp.setActivationPolicy(.accessory)
         AppActivation.install()
+        terminationSignal = TerminationSignal { [weak self] in
+            // A quit that is waiting for the server is not asked for again.
+            guard self?.terminationPending != true else { return }
+            NSApp.terminate(nil)
+        }
         statusBarController = StatusBarController(
             server: server,
             openSettings: { destination in
