@@ -93,7 +93,10 @@ final class ProcessManager {
 
     // MARK: - Init
 
-    init(forceKillGrace: TimeInterval = 30, portWaitTimeout: TimeInterval = 10,
+    /// How long a stopped engine gets to answer SIGTERM before SIGKILL.
+    static let defaultForceKillGrace: TimeInterval = 30
+
+    init(forceKillGrace: TimeInterval = ProcessManager.defaultForceKillGrace, portWaitTimeout: TimeInterval = 10,
          bytesPerLogMB: Int = 1024 * 1024,
          listenPortAvailable: @escaping (String, Int) -> Bool = {
              ProcessManager.isListenPortAvailable(host: $0, port: $1)

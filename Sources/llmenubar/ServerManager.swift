@@ -415,6 +415,13 @@ final class ServerManager: ObservableObject {
         start(source: .manual)
     }
 
+    /// A start from a script: a failure is notified, not alerted, since no one
+    /// may be there to dismiss a modal alert that holds up the script's next
+    /// Apple event.
+    func startFromScript() {
+        start(source: .scripted)
+    }
+
     /// Start the Splash process as the app finishes launching, when the
     /// start-at-launch preference is on. A failure is notified, not alerted.
     /// When a file the start needs is missing, such as one on a drive that

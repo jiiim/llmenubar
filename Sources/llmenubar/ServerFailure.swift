@@ -4,14 +4,17 @@
 import Foundation
 
 /// Why a launch was attempted. This decides how a failure reaches the user:
-/// a manual start gets a modal alert; a start when the app opens and an
-/// internal relaunch get a notification, since the app may have opened at
-/// login or in the background.
+/// a manual start gets a modal alert; a start when the app opens, an
+/// internal relaunch and a start from a script get a notification, since the
+/// app may have opened at login or in the background and a script has no one
+/// to click an alert.
 enum ServerLaunchSource: Equatable {
     case manual
     /// The start-at-launch preference, when the app finishes launching.
     case atLaunch
     case restart
+    /// A start asked for by a script, which reads the failure from the status.
+    case scripted
 }
 
 enum ServerSettingsDestination: String, Equatable {

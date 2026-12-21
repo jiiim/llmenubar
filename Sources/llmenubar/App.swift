@@ -47,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// A SIGTERM quits as the menu's Quit does, without its confirmation, so
     /// the server stops with the app.
     private var terminationSignal: TerminationSignal?
+    /// The start at launch that waits one turn for AppKit to finish opening.
+    private var pendingStartAtLaunch: DispatchWorkItem?
 
     static func main() {
         let application = NSApplication.shared
@@ -76,6 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             // A quit that is waiting for the server is not asked for again.
             guard self?.terminationPending != true else { return }
             NSApp.terminate(nil)
+        }
+        ServerScriptingBridge.server = server
+        ServerScriptingBridge.onCommand = { [weak self] in
+            self?.pendingStartAtLaunch?.cancel()
+            self?.pendingStartAtLaunch = nil
         }
         statusBarController = StatusBarController(
             server: server,
@@ -122,9 +129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 let atLogin = LoginLaunch.isLoginItem(NSAppleEventManager.shared().currentAppleEvent)
                 os_log("start at launch; opened as a login item: %{public}@",
                        log: launchLog, type: .info, atLogin ? "yes" : "no")
-                DispatchQueue.main.async { [weak self] in
+                let item = DispatchWorkItem { [weak self] in
+                    self?.pendingStartAtLaunch = nil
                     self?.server.startAtLaunch(timeout: LoginLaunch.wait(atLogin: atLogin))
                 }
+                pendingStartAtLaunch = item
+                DispatchQueue.main.async(execute: item)
             }
         }
     }
