@@ -237,11 +237,24 @@ osascript -e 'tell application "LLMenuBar" to get server status'
 osascript -e 'tell application "LLMenuBar" to get server detail'
 ```
 
+In Shortcuts, a **Run AppleScript** action runs the same commands:
+
+```applescript
+on run {input, parameters}
+	tell application "LLMenuBar"
+		stop server
+		return server status
+	end tell
+end run
+```
+
+Add **Show Alert** after it with the **AppleScript Result** variable to see the status. A **Run Shell Script** action with an `osascript -e` line, as above, works too. Both actions need **Allow Running Scripts** in **Shortcuts → Settings → Advanced**.
+
 A command that cannot be carried out ends with an error and a message: `start server` or `restart server` before setup is finished, any command while the app is quitting, `start server` or `restart server` while the server is stopping, and `stop server` when the server has not stopped after 40 seconds.
 
 A command opens LLMenuBar if it is not running. A script's command takes the place of **Start the server when LLMenuBar opens**, so a `stop server` that opens the app leaves the server stopped.
 
-The first time a program such as Terminal controls LLMenuBar, macOS asks you to allow it. You can review or revoke that in **System Settings → Privacy & Security → Automation**.
+The first time a program such as Terminal or Shortcuts controls LLMenuBar, macOS asks you to allow it. You can review or revoke that in **System Settings → Privacy & Security → Automation**.
 
 ### Signals
 
