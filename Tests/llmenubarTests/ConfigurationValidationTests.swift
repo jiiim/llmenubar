@@ -1528,7 +1528,10 @@ final class ConfigurationValidationTests: XCTestCase {
         config.draftModel = otherKinds[3]
         XCTAssertTrue(config.validationErrors(derived: derived("1.9.1"))[.draftModel]?.contains("another quantization") == true)
         XCTAssertNil(config.validationErrors(derived: derived("1.9.1-3-gabcdef0"))[.draftModel], "a build between releases")
-        XCTAssertNil(config.validationErrors(derived: derived("1.9.2"))[.draftModel], "a release not read may take more")
+        XCTAssertTrue(
+            config.validationErrors(derived: derived("1.9.2"))[.draftModel]?.contains("another quantization") == true,
+            "components.py checks a draft's quantization as 1.9.1 does")
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.3"))[.draftModel], "a release not read may take more")
         XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.draftModel], "an earlier engine decides")
         XCTAssertNil(config.validationErrors(derived: derived("source checkout"))[.draftModel], "a checkout is left to Splash")
         XCTAssertNil(config.validationErrors()[.draftModel], "an engine not inspected")
@@ -1593,7 +1596,8 @@ final class ConfigurationValidationTests: XCTestCase {
         // Another quantization, as the folder's is.
         try place(#"{"quantization_config": {"quant_method": "nvfp4", "bits": 4, "group_size": 16}}"#)
         XCTAssertTrue(error("1.9.1")?.contains("another quantization") == true)
-        XCTAssertNil(error("1.9.2"), "a release not read may take more")
+        XCTAssertTrue(error("1.9.2")?.contains("another quantization") == true, "Splash 1.9.2 reads a draft as 1.9.1 does")
+        XCTAssertNil(error("1.9.3"), "a release not read may take more")
 
         // Without a pinned commit the start fetches the branch's latest, which
         // the cache may not hold; offline it starts from what the cache holds.
@@ -1719,7 +1723,7 @@ final class ConfigurationValidationTests: XCTestCase {
     /// Its files are real ones under `files`, which the assembly records.
     private func installAssembly(
         splashData: URL, files kept: URL, id: String, model: String, languageOnly: Bool = false,
-        draft: String, draftConfig: String
+        draft: String, draftConfig: String, recordedDraft: String? = nil
     ) throws {
         let modelsDir = splashData.appendingPathComponent("models")
         let link = try XCTUnwrap(SplashInstallation.selectionLink(
@@ -1754,7 +1758,7 @@ final class ConfigurationValidationTests: XCTestCase {
             "metadata": String(repeating: "a", count: 64),
             "sources": [
                 "target": ["repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
-                "draft": ["repo": draft, "revision": "0123456789abcdef0123456789abcdef01234567"],
+                "draft": ["repo": recordedDraft ?? draft, "revision": "0123456789abcdef0123456789abcdef01234567"],
             ],
             "files": files,
         ]
@@ -1950,6 +1954,521 @@ final class ConfigurationValidationTests: XCTestCase {
         config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=0"
         XCTAssertEqual(derived().reusedBase, .missing)
         XCTAssertNil(config.validationErrors(derived: derived())[.huggingFaceModel])
+    }
+
+    /// From 1.9.2 Splash sets a damaged base up again, as it does one that is
+    /// not installed, so the Hub cache decides and the start is not refused
+    /// for the damage.
+    func testADamagedBaseIsRepairedFromTheCacheFromSplash192() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-repairable-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let adapter = root.appendingPathComponent("adapter")
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = draft
+        config.loraPath = adapter.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_CACHE=\(root.appendingPathComponent("hub").path)\nHF_HUB_OFFLINE=1"
+        @Sendable func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        }
+        func derived(_ version: String) -> SplashDerivedState {
+            SplashDerivedState.compute(for: config) { _ in (build(version), nil) }
+        }
+        let kept = root.appendingPathComponent("old-files")
+        try installAssembly(splashData: splashData, files: kept, id: "full", model: model, draft: draft, draftConfig: "{}")
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("full-draft-config.json"))
+
+        XCTAssertEqual(derived("1.9.1").reusedBase, .damaged)
+        XCTAssertTrue(config.validationErrors(derived: derived("1.9.1"))[.huggingFaceModel]?.contains("missing or changed") == true)
+
+        let link = try XCTUnwrap(derived("1.9.2").reusedBase.repairLink, "a file it takes is gone")
+        XCTAssertEqual(derived("1.9.2").reusedBase, .repairable(link, languageOnly: false, model: model))
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.2"))[.huggingFaceModel], "Splash sets it up again")
+        // The cache has nothing to set it up from.
+        config.offline = true
+        XCTAssertNotNil(derived("1.9.2").offlineIssues[.huggingFaceModel])
+    }
+
+    /// `cached.present` looks only for the files: one that is there and has
+    /// changed is served and fails verifying, as before 1.9.2.
+    func testAChangedFileOfABaseIsNotRepairedFromSplash192() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-changed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let adapter = root.appendingPathComponent("adapter")
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = draft
+        config.loraPath = adapter.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_CACHE=\(root.appendingPathComponent("hub").path)\nHF_HUB_OFFLINE=1"
+        let build = SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        func derived() -> SplashDerivedState { SplashDerivedState.compute(for: config) { _ in (build, nil) } }
+        let kept = root.appendingPathComponent("old-files")
+        try installAssembly(splashData: splashData, files: kept, id: "full", model: model, draft: draft, draftConfig: "{}")
+        try Data("{ \"changed\": true }".utf8).write(to: kept.appendingPathComponent("full-draft-config.json"))
+
+        XCTAssertEqual(derived().reusedBase, .damaged, "the file is there, and Splash refuses it")
+        XCTAssertTrue(config.validationErrors(derived: derived())[.huggingFaceModel]?.contains("missing or changed") == true)
+    }
+
+    /// A base Splash sets up again is looked for in the cache by its own
+    /// recorded commits, as the selection of a start with a local draft is not
+    /// the base's link.
+    func testARepairedBaseIsLookedForInTheCacheByItsOwnLink() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-repair-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let adapter = root.appendingPathComponent("adapter")
+        let draftFolder = root.appendingPathComponent("draft")
+        for folder in [adapter, draftFolder] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        // The commit installAssembly records, with no ref naming it.
+        let snapshot = cache.appendingPathComponent(
+            "models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-Q4.gguf"))
+
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = draftFolder.path
+        config.languageOnly = true
+        config.loraPath = adapter.path
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        let build = SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        func derived() -> SplashDerivedState { SplashDerivedState.compute(for: config) { _ in (build, nil) } }
+        let kept = root.appendingPathComponent("old-files")
+        // An intact base can use the local draft without its original draft.
+        let original = "incoai/Qwen4-35B-A3B-DFlash2"
+        try installAssembly(
+            splashData: splashData, files: kept, id: "base", model: model, draft: "", draftConfig: "{}",
+            recordedDraft: original)
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("base-draft-config.json"))
+        config.offline = true
+        XCTAssertNotNil(derived().reusedBase.link)
+        XCTAssertTrue(derived().offlineIssues.isEmpty)
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("base-target-model-Q4.gguf"))
+
+        let base = try XCTUnwrap(derived().reusedBase.repairLink, "a file of the target is gone")
+        XCTAssertEqual(derived().reusedBase, .repairable(base, languageOnly: false, model: model), "the full installation serves a text-only start")
+        XCTAssertNotEqual(base, SplashInstallation.selection(for: config)?.linkPath())
+        XCTAssertFalse(
+            ModelCache.holdsModel(
+                model, revision: "", languageOnly: true, installationLink: SplashInstallation.selection(for: config)?.linkPath(),
+                tableRule: build.sharedTableRule, records: build.assemblyRecords, in: cache.path),
+            "the selection of the start names no commit")
+        // The full installation is the one set up again, so the cache must hold
+        // its vision projector, as a text-only start does not ask.
+        func status() -> ModelStorageReport.Outcome {
+            ModelStorageReport.assessOffline(
+                model: model, subject: .model, languageOnly: true, location: .init(path: cache.path, source: .llmenubar),
+                revision: "", offlineChecksMatch: true, installedSelection: SplashInstallation.selection(for: config),
+                installedBases: SplashInstallation.installedBases(for: config), records: build.assemblyRecords
+            ).outcome
+        }
+        XCTAssertNotNil(derived().offlineIssues[.huggingFaceModel], "no projector")
+        XCTAssertEqual(
+            derived().offlineSummary(for: config),
+            "Work offline is on, and the model is not downloaded. Turn Work offline off for one start.")
+        XCTAssertEqual(status(), .unknown, "the status line agrees")
+        try ggufV3Header(architecture: "clip", tensorTypes: [30]).write(to: snapshot.appendingPathComponent("mmproj-BF16.gguf"))
+        // Splash reinstalls the base with its own draft before it takes the local one.
+        let missing = derived()
+        XCTAssertTrue(config.validationErrors(derived: missing)[.huggingFaceModel]?.contains(original) == true)
+        XCTAssertEqual(missing.offlineSummary(for: config), missing.offlineIssues[.huggingFaceModel])
+        XCTAssertNil(missing.offlineIssues[.draftModel], "the local draft itself is available")
+        XCTAssertEqual(status(), .unknown)
+        let draftSnapshot = cache.appendingPathComponent(
+            "models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/0123456789abcdef0123456789abcdef01234567")
+        try FileManager.default.createDirectory(at: draftSnapshot, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: draftSnapshot.appendingPathComponent("config.json"))
+        XCTAssertNotNil(derived().offlineIssues[.huggingFaceModel], "an incomplete draft cannot repair the base")
+        let weights = draftSnapshot.appendingPathComponent("model.safetensors")
+        try Data().write(to: weights)
+        XCTAssertNil(derived().offlineIssues[.huggingFaceModel], "the base's recorded commit is in the cache")
+        XCTAssertEqual(status(), .alreadyDownloaded, "the status line agrees")
+
+        // 1.9.2 can also rebuild Qwen4 with the former draft when the current one is incomplete.
+        try FileManager.default.removeItem(at: weights)
+        let former = cache.appendingPathComponent("models--RadixArk--Qwen4-35B-A3B-Dflash2")
+        let commit = String(repeating: "b", count: 40)
+        let fallback = former.appendingPathComponent("snapshots/\(commit)")
+        try FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: former.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(commit.utf8).write(to: former.appendingPathComponent("refs/main"))
+        try Data("{}".utf8).write(to: fallback.appendingPathComponent("config.json"))
+        XCTAssertEqual(status(), .unknown)
+        try Data().write(to: fallback.appendingPathComponent("model.safetensors"))
+        XCTAssertTrue(derived().offlineIssues.isEmpty)
+        XCTAssertEqual(status(), .alreadyDownloaded)
+    }
+
+    /// A start without a draft names none, so a base Splash sets up again gets
+    /// the family's own from the cache, as one with a local draft does.
+    func testARepairedBaseOfAStartWithoutADraftNeedsTheFamilyDraft() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-blankdraft-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let adapter = root.appendingPathComponent("adapter")
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        let snapshot = cache.appendingPathComponent(
+            "models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-Q4.gguf"))
+        try ggufV3Header(architecture: "clip", tensorTypes: [30]).write(to: snapshot.appendingPathComponent("mmproj-BF16.gguf"))
+
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = ""
+        config.loraPath = adapter.path
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        config.offline = true
+        let build = SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        func derived() -> SplashDerivedState { SplashDerivedState.compute(for: config) { _ in (build, nil) } }
+        func status() -> ModelStorageReport.Outcome {
+            ModelStorageReport.assessOffline(
+                model: model, subject: .model, languageOnly: false, location: .init(path: cache.path, source: .llmenubar),
+                revision: "", offlineChecksMatch: true, installedSelection: SplashInstallation.selection(for: config),
+                installedBases: SplashInstallation.installedBases(for: config), records: build.assemblyRecords
+            ).outcome
+        }
+        let kept = root.appendingPathComponent("old-files")
+        let original = "incoai/Qwen4-35B-A3B-DFlash2"
+        try installAssembly(
+            splashData: splashData, files: kept, id: "base", model: model, draft: "", draftConfig: "{}", recordedDraft: original)
+        XCTAssertNotNil(derived().reusedBase.link, "an intact base needs no draft")
+        XCTAssertTrue(derived().offlineIssues.isEmpty)
+
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("base-target-model-Q4.gguf"))
+        _ = try XCTUnwrap(derived().reusedBase.repairLink)
+        XCTAssertTrue(config.validationErrors(derived: derived())[.huggingFaceModel]?.contains(original) == true)
+        XCTAssertEqual(status(), .unknown)
+        // A revision of the family's draft is left to Splash.
+        let selection = try XCTUnwrap(SplashInstallation.selection(for: config))
+        let pinned = SplashInstallation.Selection(
+            splashPath: selection.splashPath, dataDirectory: selection.dataDirectory, model: selection.model,
+            revision: selection.revision, languageOnly: selection.languageOnly, draftModel: "",
+            draftRevision: "0123456789abcdef0123456789abcdef01234567")
+        XCTAssertEqual(
+            derived().reusedBase.missingRepairDraft(
+                for: selection, usesBase: true, records: build.assemblyRecords, in: cache.path), original)
+        XCTAssertNil(derived().reusedBase.missingRepairDraft(
+            for: pinned, usesBase: true, records: build.assemblyRecords, in: cache.path))
+
+        let draftSnapshot = cache.appendingPathComponent(
+            "models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/0123456789abcdef0123456789abcdef01234567")
+        try FileManager.default.createDirectory(at: draftSnapshot, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: draftSnapshot.appendingPathComponent("config.json"))
+        try Data().write(to: draftSnapshot.appendingPathComponent("model.safetensors"))
+        XCTAssertTrue(derived().offlineIssues.isEmpty, "the recorded draft is in the cache")
+        XCTAssertEqual(status(), .alreadyDownloaded)
+    }
+
+    /// A start with neither a LoRA adapter nor a draft is served from its own
+    /// installation, which Splash sets up again, with the family's draft, when
+    /// it no longer verifies.
+    func testADamagedInstallationOfAStartWithoutAnAdapterNeedsTheFamilyDraft() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-ownrepair-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        let snapshot = cache.appendingPathComponent(
+            "models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-Q4.gguf"))
+        try ggufV3Header(architecture: "clip", tensorTypes: [30]).write(to: snapshot.appendingPathComponent("mmproj-BF16.gguf"))
+
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = ""
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        config.offline = true
+        @Sendable func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        }
+        func derived(_ version: String = "1.9.2") -> SplashDerivedState {
+            SplashDerivedState.compute(for: config) { _ in (build(version), nil) }
+        }
+        func status() -> ModelStorageReport.Outcome {
+            ModelStorageReport.assessOffline(
+                model: model, subject: .model, languageOnly: false, location: .init(path: cache.path, source: .llmenubar),
+                revision: "", offlineChecksMatch: true, installedSelection: SplashInstallation.selection(for: config),
+                installedBases: SplashInstallation.installedBases(for: config), records: build("1.9.2").assemblyRecords
+            ).outcome
+        }
+        let kept = root.appendingPathComponent("old-files")
+        let original = "incoai/Qwen4-35B-A3B-DFlash2"
+        try installAssembly(
+            splashData: splashData, files: kept, id: "own", model: model, draft: "", draftConfig: "{}", recordedDraft: original)
+        XCTAssertTrue(derived().offlineIssues.isEmpty, "an intact installation needs no draft")
+        XCTAssertEqual(status(), .alreadyDownloaded)
+
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("own-target-model-Q4.gguf"))
+        let missing = derived()
+        XCTAssertEqual(missing.reusedBase, .missing, "no base: the installation is the selection's own")
+        XCTAssertEqual(
+            config.validationErrors(derived: missing)[.huggingFaceModel],
+            SplashDerivedState.offlineRepairMessage(forDraft: original))
+        XCTAssertEqual(missing.offlineSummary, missing.offlineIssues[.huggingFaceModel])
+        XCTAssertEqual(missing.offlineSummary(for: config), missing.offlineIssues[.huggingFaceModel])
+        var withAdapter = config
+        withAdapter.loopAdapterPath = "o/r:mlx/default_t3"
+        let missingWithAdapter = SplashDerivedState.compute(for: withAdapter) { _ in (build("1.9.2"), nil) }
+        XCTAssertEqual(
+            missingWithAdapter.offlineSummary(for: withAdapter),
+            "Work offline is on, and the model and loop adapter are not downloaded. Turn Work offline off for one start.")
+        XCTAssertEqual(missingWithAdapter.offlineSummary(for: config), missing.offlineIssues[.huggingFaceModel])
+        XCTAssertEqual(status(), .unknown)
+        XCTAssertNil(derived("1.9.1").offlineIssues[.huggingFaceModel], "an engine whose rule was not read is left to Splash")
+
+        let draftSnapshot = cache.appendingPathComponent(
+            "models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/0123456789abcdef0123456789abcdef01234567")
+        try FileManager.default.createDirectory(at: draftSnapshot, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: draftSnapshot.appendingPathComponent("config.json"))
+        try Data().write(to: draftSnapshot.appendingPathComponent("model.safetensors"))
+        XCTAssertTrue(derived().offlineIssues.isEmpty, "the recorded draft is in the cache")
+        XCTAssertEqual(status(), .alreadyDownloaded)
+    }
+
+    func testADamagedInstallationRepairsOfflineUnderChangedRepositoryCapitalizationForSplash192() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-repocase-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        let snapshot = cache.appendingPathComponent(
+            "models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-Q4.gguf"))
+        try ggufV3Header(architecture: "clip", tensorTypes: [30]).write(to: snapshot.appendingPathComponent("mmproj-BF16.gguf"))
+        let draftSnapshot = cache.appendingPathComponent(
+            "models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/0123456789abcdef0123456789abcdef01234567")
+        try FileManager.default.createDirectory(at: draftSnapshot, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: draftSnapshot.appendingPathComponent("config.json"))
+        try Data().write(to: draftSnapshot.appendingPathComponent("model.safetensors"))
+
+        let kept = root.appendingPathComponent("old-files")
+        try installAssembly(
+            splashData: splashData, files: kept, id: "own", model: model, draft: "", draftConfig: "{}",
+            recordedDraft: "incoai/Qwen4-35B-A3B-DFlash2")
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("own-target-model-Q4.gguf"))
+
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = ""
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        config.offline = true
+        @Sendable func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        }
+        func derived(_ version: String) -> SplashDerivedState {
+            SplashDerivedState.compute(for: config) { _ in (build(version), nil) }
+        }
+        func status(_ version: String) -> ModelStorageReport.Outcome {
+            ModelStorageReport.assessOffline(
+                model: config.huggingFaceModel, subject: .model, languageOnly: false,
+                location: .init(path: cache.path, source: .llmenubar), revision: "", offlineChecksMatch: true,
+                installedSelection: SplashInstallation.selection(for: config),
+                installedBases: SplashInstallation.installedBases(for: config),
+                records: build(version).assemblyRecords
+            ).outcome
+        }
+
+        for version in ["1.9.2", "1.9.1"] {
+            XCTAssertTrue(derived(version).offlineIssues.isEmpty, "original capitalization on \(version)")
+            XCTAssertEqual(status(version), .alreadyDownloaded, "original capitalization on \(version)")
+        }
+
+        config.huggingFaceModel = "Unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        XCTAssertTrue(derived("1.9.2").offlineIssues.isEmpty)
+        XCTAssertEqual(status("1.9.2"), .alreadyDownloaded)
+        XCTAssertEqual(
+            derived("1.9.1").offlineIssues[.huggingFaceModel],
+            SplashDerivedState.offlineMessage(for: .huggingFaceModel))
+        XCTAssertEqual(status("1.9.1"), .unknown)
+    }
+
+    /// Splash serves the base it finds, or sets it up again, whether or not an
+    /// installation of the start's own selection, with the local draft in it,
+    /// verifies.
+    func testAVerifiedInstallationWithTheLocalDraftDoesNotHideADamagedBase() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-masked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let draftFolder = root.appendingPathComponent("draft")
+        try FileManager.default.createDirectory(at: draftFolder, withIntermediateDirectories: true)
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        let snapshot = cache.appendingPathComponent(
+            "models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-Q4.gguf"))
+        try ggufV3Header(architecture: "clip", tensorTypes: [30]).write(to: snapshot.appendingPathComponent("mmproj-BF16.gguf"))
+
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = draftFolder.path
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        config.offline = true
+        let build = SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        func derived() -> SplashDerivedState { SplashDerivedState.compute(for: config) { _ in (build, nil) } }
+        func status() -> ModelStorageReport.Outcome {
+            ModelStorageReport.assessOffline(
+                model: model, subject: .model, languageOnly: false, location: .init(path: cache.path, source: .llmenubar),
+                revision: "", offlineChecksMatch: true, installedSelection: SplashInstallation.selection(for: config),
+                installedBases: SplashInstallation.installedBases(for: config), records: build.assemblyRecords
+            ).outcome
+        }
+        let kept = root.appendingPathComponent("old-files")
+        try installAssembly(
+            splashData: splashData, files: kept, id: "withdraft", model: model, draft: draftFolder.path, draftConfig: "{}")
+        try installAssembly(
+            splashData: splashData, files: kept, id: "base", model: model, draft: "", draftConfig: "{}",
+            recordedDraft: "incoai/Qwen4-35B-A3B-DFlash2")
+        XCTAssertTrue(derived().offlineIssues.isEmpty)
+        XCTAssertEqual(status(), .alreadyDownloaded)
+
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("base-target-model-Q4.gguf"))
+        XCTAssertNotNil(derived().reusedBase.repairLink)
+        XCTAssertNotNil(derived().offlineIssues[.huggingFaceModel], "Splash sets the base up again, and the cache lacks its draft")
+        XCTAssertEqual(status(), .unknown)
+    }
+
+    /// The cache names a repository by the spelling its model was installed
+    /// with, which Splash keeps for the base it finds: a cache on a
+    /// case-sensitive volume holds no other capitalization of it. (Run with
+    /// TMPDIR on such a volume to see the difference.)
+    func testARepairedBaseIsLookedForUnderTheSpellingItWasInstalledWith() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-spelling-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let adapter = root.appendingPathComponent("adapter")
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+        let installedAs = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        let asked = "Unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        let snapshot = cache.appendingPathComponent(
+            "models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-Q4.gguf"))
+
+        var config = valid()
+        config.huggingFaceModel = asked
+        config.languageOnly = true
+        config.draftModel = ""
+        config.loraPath = adapter.path
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        config.offline = true
+        let build = SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        func derived() -> SplashDerivedState { SplashDerivedState.compute(for: config) { _ in (build, nil) } }
+        let kept = root.appendingPathComponent("old-files")
+        let original = "incoai/Qwen4-35B-A3B-DFlash2"
+        try installAssembly(
+            splashData: splashData, files: kept, id: "base", model: installedAs, languageOnly: true, draft: "",
+            draftConfig: "{}", recordedDraft: original)
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("base-target-model-Q4.gguf"))
+        let draftSnapshot = cache.appendingPathComponent(
+            "models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/0123456789abcdef0123456789abcdef01234567")
+        try FileManager.default.createDirectory(at: draftSnapshot, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: draftSnapshot.appendingPathComponent("config.json"))
+        try Data().write(to: draftSnapshot.appendingPathComponent("model.safetensors"))
+
+        XCTAssertEqual(derived().reusedBase.repairsModel, installedAs, "the spelling of the installation, not of the field")
+        XCTAssertTrue(derived().offlineIssues.isEmpty)
+        let status = ModelStorageReport.assessOffline(
+            model: asked, subject: .model, languageOnly: true, location: .init(path: cache.path, source: .llmenubar),
+            revision: "", offlineChecksMatch: true, installedSelection: SplashInstallation.selection(for: config),
+            installedBases: SplashInstallation.installedBases(for: config), records: build.assemblyRecords
+        ).outcome
+        XCTAssertEqual(status, .alreadyDownloaded)
+    }
+
+    /// The draft the installation recorded is the one that starts, from the
+    /// base Splash sets up again too, whatever branch the cache has moved to.
+    func testARepairedBaseKeepsItsRecordedDraftRevision() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-repairdraft-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let adapter = root.appendingPathComponent("adapter")
+        try FileManager.default.createDirectory(at: adapter, withIntermediateDirectories: true)
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let installed = "0123456789abcdef0123456789abcdef01234567"
+        let newer = "89abcdef0123456789abcdef0123456789abcdef"
+        let folder = cache.appendingPathComponent("models--meta-models--Muse-Glimmer-1.5-30B-INT4-assistant")
+        for (commit, configuration) in [(installed, "{}"),
+                                        (newer, #"{"quantization_config": {"quant_method": "fractional_q4", "bits": 4, "group_size": 256}}"#)] {
+            let snapshot = folder.appendingPathComponent("snapshots/\(commit)")
+            try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+            try Data(configuration.utf8).write(to: snapshot.appendingPathComponent("config.json"))
+            try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(newer.utf8).write(to: folder.appendingPathComponent("refs/main"))
+
+        var config = valid()
+        // As the model was installed, in other capitalization.
+        config.huggingFaceModel = "Unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        config.draftModel = draft
+        config.loraPath = adapter.path
+        config.modelCacheDirectory = cache.path
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        let build = SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        func derived() -> SplashDerivedState { SplashDerivedState.compute(for: config) { _ in (build, nil) } }
+        let kept = root.appendingPathComponent("old-files")
+        try installAssembly(
+            splashData: splashData, files: kept, id: "base", model: "unsloth/Qwen4-35B-A3B-GGUF:Q4", draft: draft, draftConfig: "{}")
+        try FileManager.default.removeItem(at: kept.appendingPathComponent("base-target-model-Q4.gguf"))
+
+        _ = try XCTUnwrap(derived().reusedBase.repairLink, "a file of the target is gone")
+        XCTAssertEqual(derived().draftQuantization, .none, "the revision the installation recorded, not the branch's")
+    }
+
+    /// The draft's configuration of an installation whose models folder was
+    /// renamed is read where Splash links it again.
+    func testTheDraftConfigurationIsReadThroughTheResolvedFolderOfARenamedInstallation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-renamed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let draft = "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant"
+        let model = "unsloth/Qwen4-35B-A3B-GGUF:Q4"
+        var config = valid()
+        config.huggingFaceModel = model
+        config.draftModel = draft
+        config.environment = "SPLASH_DATA_DIR=\(splashData.path)\nHF_HUB_OFFLINE=1"
+        func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--draft-model"])
+        }
+        try installAssembly(
+            splashData: splashData, files: root.appendingPathComponent("old-files"), id: "full", model: model, draft: draft,
+            draftConfig: "{}")
+        let link = try XCTUnwrap(SplashInstallation.selection(for: config)?.linkPath())
+        XCTAssertNotNil(SplashDerivedState.installedDraftConfig(for: config, build: build("1.9.2"), reusedBase: .missing))
+        // As an earlier release linked it, by the path the folder had.
+        try FileManager.default.removeItem(atPath: link)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "/before-the-rename/models/.resolved/full")
+        let found = try XCTUnwrap(
+            SplashDerivedState.installedDraftConfig(for: config, build: build("1.9.2"), reusedBase: .missing))
+        XCTAssertTrue(found.hasSuffix("/.resolved/full/draft/config.json"), found)
+        XCTAssertNil(
+            SplashDerivedState.installedDraftConfig(for: config, build: build("1.9.1"), reusedBase: .missing),
+            "1.9.1 does not link again")
     }
 
     /// Splash accepts a file of an installation it derives from, for a LoRA

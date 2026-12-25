@@ -114,6 +114,11 @@ struct ServerLaunchFailure: Equatable, Identifiable {
         if lowercased.contains("--lora") || lowercased.contains("lora adapter") || lowercased.contains("peft") {
             return .model
         }
+        // A tower Splash refuses ends "use --language-only to serve text only",
+        // which Text only in the Model pane does.
+        if lowercased.contains("--language-only") || lowercased.contains("vision tower") {
+            return .model
+        }
         if lowercased.contains("chat template") || lowercased.contains("loop adapter")
             || lowercased.contains("--loop-adapter") || lowercased.contains("loop_adapter_mlx") {
             return .model

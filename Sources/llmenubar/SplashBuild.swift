@@ -109,7 +109,7 @@ struct SplashBuild: Equatable, Sendable {
     /// The Splash releases whose offline rules and installed-model layout the
     /// offline checks were read from. A later release may have changed either,
     /// so for any other build those checks stay silent and Splash decides.
-    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2", "1.9.0", "1.9.1"]
+    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2", "1.9.0", "1.9.1", "1.9.2"]
 
     /// Whether the offline checks (what is downloaded, and so what Apply
     /// refuses while working offline) match this build. False for a build
@@ -134,11 +134,18 @@ struct SplashBuild: Equatable, Sendable {
     /// of an assembly.
     static let changeTimeDroppedRelease = SplashVersion(1, 9, 0)
 
-    /// What the engine's file records hold. A build whose release is not
-    /// known follows the newest rule, as `sharedTableRule` does.
+    /// The release that let a record say which towers it looked for
+    /// (`tower_sources`), and that names the pins of a disk by every name it
+    /// has had (`hub.pin_owners`).
+    static let towerSourcesRelease = SplashVersion(1, 9, 2)
+
+    /// What the engine's records hold, and how it names the pins of a model.
+    /// A build whose release is not known follows the newest rule, as
+    /// `sharedTableRule` does.
     var assemblyRecords: AssemblyRecords {
-        guard let version, version < Self.changeTimeDroppedRelease else { return .withoutChangeTime }
-        return .withChangeTime
+        guard let version else { return .withTowerSources }
+        if version < Self.changeTimeDroppedRelease { return .withChangeTime }
+        return version < Self.towerSourcesRelease ? .withoutChangeTime : .withTowerSources
     }
 
     /// Whether `--loop-adapter` takes `OWNER/REPO:FOLDER`. Release 1.7.8 added
@@ -173,6 +180,15 @@ struct SplashBuild: Equatable, Sendable {
         if let values = serveChoices["--kv-format"] { return values.contains("q4_gs32_zpf16") }
         return version == nil || isAtLeast(Self.q4KVRelease)
     }
+
+    /// The release whose persistent cache also keeps the tokens of recent
+    /// replies (`splash-replies`), unencrypted like the rest of the cache.
+    static let repliesKeptRelease = SplashVersion(1, 9, 2)
+
+    /// Whether the persistent cache keeps recent replies. An engine whose
+    /// release is not known is given the benefit of the doubt, so the
+    /// warning shows.
+    var keepsReplies: Bool { version == nil || isAtLeast(Self.repliesKeptRelease) }
 
     /// Whether `--draft-model` takes a quantized draft, Meta's packed INT4
     /// assistant of Muse Glimmer, which Splash 1.9.1 added. Before it a draft

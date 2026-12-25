@@ -1160,6 +1160,28 @@ final class LiveSplashTests: XCTestCase {
             ("gguf.py", "5a8c14119c538ff28483d2c6a103505c172254eff089043744057fea8c697ff3"),
             ("families.py", "8721753db2907fba1f251fa62460181091c75adffc0c7b4e2f7620653404b39f"),
         ]),
+        // 1.9.2 changed all six. Of its changes, those LLMenuBar mirrors are
+        // `assembly._well_formed`, which takes `tower_sources` (written with
+        // `families.TOWER_SOURCES` for a tower that was refused or is
+        // MLX-affine quantized, and only beside a tower or its refusal), and
+        // `hub.pin_owners`, which also counts the owners that recorded a
+        // name the disk had before, by its volume's UUID, with a link's
+        // parent as the kernel names it (`_kernel_path`); `models.link_selection`
+        // now makes a selection link by a relative path, which the app's
+        // reads follow as before. Read against 1.9.2's code, the app's
+        // `_cached_commits`, `snapshot_of`, `_keeping_table`, `select_gguf`,
+        // `companion_named`, `read_projector`, `selection_link` and tower
+        // prefixes agree with it, and no family is added: the same eight,
+        // with the GGUF architectures the app names. The installed files and
+        // a checkout of the release have these hashes.
+        (SplashVersion(1, 9, 2), [
+            ("hub.py", "d7dc666f0a8d30f2f8de07afc6328f1d66786035be7d4437d703b482c6f27ac2"),
+            ("upstream.py", "3ee30ef1f0b6a33699f9fc3f5915563a5c85d8c81e8c0dac15907e47a0668880"),
+            ("assembly.py", "83e8570937eea90e370c83954b0d507a9539c9b0384e34f96b826769c251e807"),
+            ("models.py", "95bdcc642a908e3f2f2b09b9259cca74e26f4848196fbf5988c195cd31661e9b"),
+            ("gguf.py", "52a437370ae0b1152ffc659bcf6b4af0a9bc762f2ce0027486be63b602c5e2bd"),
+            ("families.py", "da1ffd340377b52fb9c4f0554dd1ebe213a0be9cc6a1c9929bd352bc767d8b65"),
+        ]),
     ]
 
     /// The files of the newest recorded release not after `version`: a build
@@ -1257,9 +1279,9 @@ final class LiveSplashTests: XCTestCase {
             XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
         }
         let newest = Self.verifiedSplashFingerprints.map(\.release).max()
-        XCTAssertEqual(newest, SplashVersion(1, 9, 1), "the newest recorded release is the newest verified one")
+        XCTAssertEqual(newest, SplashVersion(1, 9, 2), "the newest recorded release is the newest verified one")
         XCTAssertEqual(
-            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 2)).count,
+            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 3)).count,
             Self.verifiedSplashFingerprints.last?.files.count,
             "a later release is held to the newest recorded files"
         )

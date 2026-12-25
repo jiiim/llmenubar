@@ -188,6 +188,7 @@ final class ServerFailureTests: XCTestCase {
             ("This engine has no 4-bit KV cache for Muse Glimmer. Update the engine to Splash 1.9.1 or later, or choose another KV cache.", .memory),
             ("Invalid server configuration: This engine has no --expert-file-cache option. Update the engine, or clear this setting.", .memory),
             ("A quantized draft runs on a Muse Glimmer model only. Choose a BF16 draft.", .model),
+            ("its vision tower: the tower is quantized in a format Splash does not load; use --language-only to serve text only", .model),
         ]
         for (message, pane) in cases {
             XCTAssertEqual(ServerLaunchFailure(message: message, source: .manual).settingsDestination, pane, message)

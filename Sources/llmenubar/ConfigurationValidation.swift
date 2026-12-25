@@ -53,20 +53,33 @@ struct SplashDerivedState: Equatable, Sendable {
             : "\(turnOff)."
     }
 
+    private static let offlineRepairDraftPrefix = "Splash needs "
+
+    /// What the model field and the Work offline switch are told when the model
+    /// is cached, but Splash needs its family draft to repair an installation.
+    static func offlineRepairMessage(forDraft draft: String) -> String {
+        "\(offlineRepairDraftPrefix)\(draft) to repair this model. Turn Work offline off for one start."
+    }
+
     /// The same for the switch itself: what its setting leaves undownloaded.
     var offlineSummary: String? {
-        Self.formatOfflineSummary(fields: offlineIssues.keys)
+        formatOfflineSummary(fields: offlineIssues.keys)
     }
 
     /// Like `offlineSummary`, ignoring issues for fields `config` no longer uses
     /// while a new derived refresh is in flight.
     func offlineSummary(for config: ServerConfiguration.Config) -> String? {
-        Self.formatOfflineSummary(fields: offlineIssues.keys.filter { config.requiresOfflineCache(for: $0) })
+        formatOfflineSummary(fields: offlineIssues.keys.filter { config.requiresOfflineCache(for: $0) })
     }
 
-    private static func formatOfflineSummary<S: Sequence>(fields: S) -> String?
+    private func formatOfflineSummary<S: Sequence>(fields: S) -> String?
     where S.Element == ServerConfiguration.Config.Field {
         let present = Set(fields)
+        if present == [.huggingFaceModel],
+           let issue = offlineIssues[.huggingFaceModel],
+           issue.hasPrefix(Self.offlineRepairDraftPrefix) {
+            return issue
+        }
         let order: [ServerConfiguration.Config.Field] = [.huggingFaceModel, .draftModel, .loopAdapterPath]
         let names = order.filter { present.contains($0) }.map(\.offlineSubject)
         guard let last = names.last else { return nil }
@@ -89,7 +102,8 @@ struct SplashDerivedState: Equatable, Sendable {
         guard config.offline, build.offlineChecksMatch else { return [:] }
         var issues: [ServerConfiguration.Config.Field: String] = [:]
         let cache = config.effectiveModelCacheLocation.path
-        let installationLink = SplashInstallation.selection(for: config)?.linkPath()
+        let selection = SplashInstallation.selection(for: config)
+        let installationLink = selection?.linkPath()
         // From 1.8.1 a start with a local draft or a LoRA adapter serves the
         // model as installed without them, whatever the Hub cache holds.
         let records = build.assemblyRecords
@@ -99,17 +113,31 @@ struct SplashDerivedState: Equatable, Sendable {
         let base = reusedBase ?? SplashInstallation.reusedBase(for: config, build: build)
         let baseDecides = base == .damaged || base == .ambiguous
         if case .verified = base { installed = true }
-        if config.requiresOfflineCache(for: .huggingFaceModel),
-           !installed, !baseDecides,
-           !ModelCache.holdsModel(
-            config.huggingFaceModel,
-            revision: config.revision,
-            languageOnly: config.languageOnly,
-            installationLink: installationLink,
-            tableRule: build.sharedTableRule,
-            in: cache
-           ) {
-            issues[.huggingFaceModel] = offlineMessage(for: .huggingFaceModel)
+        // A base Splash finds is the one it serves or sets up again, whether
+        // or not the selection itself is installed.
+        if base.repairLink != nil { installed = false }
+        // A base Splash sets up again is set up from the cache by its own
+        // pins and recorded commits, and as the text-only or full
+        // installation it is, not as the start asks.
+        let cacheLink = base.repairLink ?? installationLink
+        let cacheLanguageOnly = base.repairsLanguageOnly ?? config.languageOnly
+        let cacheModel = base.repairsModel ?? config.huggingFaceModel
+        if config.requiresOfflineCache(for: .huggingFaceModel), !installed, !baseDecides {
+            if !ModelCache.holdsModel(
+                cacheModel,
+                revision: config.revision,
+                languageOnly: cacheLanguageOnly,
+                installationLink: cacheLink,
+                tableRule: build.sharedTableRule,
+                records: records,
+                in: cache
+            ) {
+                issues[.huggingFaceModel] = offlineMessage(for: .huggingFaceModel)
+            } else if let draft = base.missingRepairDraft(
+                for: selection, usesBase: !SplashInstallation.installedBases(for: config).isEmpty,
+                records: records, in: cache) {
+                issues[.huggingFaceModel] = offlineRepairMessage(forDraft: draft)
+            }
         }
         // A blank draft is the engine's own choice, which is not known here.
         if config.requiresOfflineCache(for: .draftModel),
@@ -117,7 +145,8 @@ struct SplashDerivedState: Equatable, Sendable {
            !ModelCache.holdsDraft(
             config.draftModel,
             revision: config.draftRevision,
-            installationLink: installationLink,
+            installationLink: cacheLink,
+            records: records,
             in: cache
            ) {
             issues[.draftModel] = offlineMessage(for: .draftModel)
@@ -199,7 +228,9 @@ struct SplashDerivedState: Equatable, Sendable {
             // branch's latest, which the cache may not hold, and Splash decides.
             let repository = config.draftModel.trimmingCharacters(in: .whitespacesAndNewlines)
             let offline = config.startsOffline(process: ProcessInfo.processInfo.environment)
-            let link = offline ? SplashInstallation.selection(for: config)?.linkPath() : nil
+            // The base Splash sets up again keeps the draft it recorded.
+            let link = offline
+                ? state.reusedBase.repairLink ?? SplashInstallation.selection(for: config)?.linkPath() : nil
             // An installation that verifies is started as it is, with the
             // draft it holds, whatever the configured cache has since gained.
             if offline, let installed = Self.installedDraftConfig(for: config, build: state.build, reusedBase: state.reusedBase) {
@@ -207,7 +238,8 @@ struct SplashDerivedState: Equatable, Sendable {
             } else if SplashModel.isRepositoryID(repository), ModelCache.isCommitHash(config.draftRevision) || offline,
                       let file = ModelCache.cachedFile(
                         "config.json", of: repository, revision: config.draftRevision,
-                        installationLink: link, in: config.effectiveModelCacheLocation.path
+                        installationLink: link, records: state.build.assemblyRecords,
+                        in: config.effectiveModelCacheLocation.path
                       ) {
                 state.draftQuantization = Self.draftQuantization(configPath: file)
             }
@@ -247,7 +279,7 @@ struct SplashDerivedState: Equatable, Sendable {
         }
         if let link = reusedBase.link { links.append(link) }
         return links
-            .map { ($0 as NSString).appendingPathComponent("draft/config.json") }
+            .map { (SplashInstallation.assemblyFolder(of: $0, records: records) as NSString).appendingPathComponent("draft/config.json") }
             .first { FileManager.default.fileExists(atPath: $0) }
     }
 
@@ -476,7 +508,7 @@ extension ServerConfiguration.Config {
             fail(.huggingFaceModel, "Two installed models have this ID in different capitalization, and Splash cannot choose. Enter the ID as it was installed.")
         case .damaged:
             fail(.huggingFaceModel, "This model is installed, but a file of it is missing or changed, and a start offline with a LoRA adapter or a local draft serves it as installed. Start once without working offline to repair it.")
-        case .verified, .missing:
+        case .verified, .missing, .repairable:
             break
         }
         if offline {

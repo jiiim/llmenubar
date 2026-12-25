@@ -61,7 +61,7 @@ Splash has its own desktop app. LLMenuBar is a menu bar app that runs `splash se
 - macOS 26 or later on an Apple silicon Mac.
 - Splash, installed or built separately: the Splash desktop app, the `splash` command installed with `brew install incoai/tap/splash`, or the `splash` executable from a source checkout. See the [Splash project](https://github.com/incoai/splash) for its requirements.
 
-LLMenuBar 0.0.20 is known to work with Splash 1.6.1 through 1.9.1 and may work with newer releases.
+LLMenuBar 0.0.21 is known to work with Splash 1.6.1 through 1.9.2 and may work with newer releases.
 
 ## Install
 

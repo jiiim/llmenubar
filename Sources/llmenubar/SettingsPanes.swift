@@ -573,6 +573,20 @@ extension ServerConfiguration.Activations {
         case .bf16: return "16-bit (BF16)"
         }
     }
+
+    /// The release that made Auto the default of Qwen4-35B-A3B and Muse
+    /// Glimmer too, as of every model but Inkling-2.
+    static let autoForEveryModelButInklingRelease = SplashVersion(1, 9, 2)
+
+    /// What Settings says of the model default. An engine whose release is
+    /// not known is given the newest release's.
+    static func note(for build: SplashBuild) -> String {
+        let rounding = "Auto rounds activations to 8 bits where the GPU multiplies them twice as fast (M5 and later) and keeps them 16-bit elsewhere. 16-bit keeps every activation 16-bit, for evaluations and parity."
+        if build.version == nil || build.isAtLeast(autoForEveryModelButInklingRelease) {
+            return "The model default is Auto, except for Inkling-2, where it is 16-bit. \(rounding)"
+        }
+        return "The model default is Auto, except for Inkling-2 on Splash 1.7.4 and later, Qwen4-35B-A3B on 1.7.6 to 1.9.1 and Muse Glimmer on 1.9.0 and 1.9.1, where it is 16-bit. \(rounding)"
+    }
 }
 
 extension ServerConfiguration.ReasoningEffort {

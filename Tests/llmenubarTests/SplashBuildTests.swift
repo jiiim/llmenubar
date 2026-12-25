@@ -163,6 +163,17 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(SplashBuild.unknown.supportsQuantizedDraft)
     }
 
+    func testThePersistentCacheKeepsRepliesFromSplash192() {
+        func build(_ version: String) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--persistent-cache"])
+        }
+        XCTAssertFalse(build("1.9.1").keepsReplies)
+        XCTAssertTrue(build("1.9.2").keepsReplies)
+        XCTAssertTrue(build("1.10.0").keepsReplies)
+        XCTAssertTrue(build("source checkout").keepsReplies, "a release not known shows the warning")
+        XCTAssertTrue(SplashBuild.unknown.keepsReplies)
+    }
+
     func testTheHelpDecidesWhetherTheKVCacheTakesNVFP4() {
         func build(_ version: String, _ choices: [String: Set<String>] = [:]) -> SplashBuild {
             SplashBuild(identity: .splash(version: version), serveFlags: ["--model", "--kv-format"], serveChoices: choices)
@@ -330,7 +341,29 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(SplashBuild.unknown.supportsQueueSizeAuto)
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.0"), serveFlags: []).offlineChecksMatch)
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: []).offlineChecksMatch)
-        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: []).offlineChecksMatch)
+        XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: []).offlineChecksMatch)
+        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.3"), serveFlags: []).offlineChecksMatch, "a release not read")
+        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.2-3-gabcdef0"), serveFlags: []).offlineChecksMatch)
+    }
+
+    /// Splash 1.9.2 makes `--activations auto` the default of Qwen4-35B-A3B
+    /// and Muse Glimmer; only Inkling-2 keeps 16-bit.
+    func testTheActivationsNoteFollowsTheEnginesDefault() {
+        func note(_ version: String?) -> String {
+            let build = version.map { SplashBuild(identity: .splash(version: $0), serveFlags: []) } ?? .unknown
+            return ServerConfiguration.Activations.note(for: build)
+        }
+        let newest = "The model default is Auto, except for Inkling-2, where it is 16-bit."
+        for version in ["1.9.2", "1.9.3", "2.0.0", "source checkout", nil] {
+            XCTAssertTrue(note(version).hasPrefix(newest), version ?? "an engine not inspected")
+            XCTAssertFalse(note(version).contains("Muse Glimmer"), version ?? "")
+        }
+        for version in ["1.7.6", "1.9.0", "1.9.1", "1.9.1-5-gabcdef0"] {
+            let text = note(version)
+            XCTAssertTrue(text.contains("Qwen4-35B-A3B on 1.7.6 to 1.9.1"), version)
+            XCTAssertTrue(text.contains("Muse Glimmer on 1.9.0 and 1.9.1"), version)
+            XCTAssertFalse(text.hasPrefix(newest), version)
+        }
     }
 
     func testInspectingASplashReadsTheLimitsOfItsHelp() throws {

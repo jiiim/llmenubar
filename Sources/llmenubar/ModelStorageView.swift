@@ -178,7 +178,7 @@ extension ModelStorageReport {
         installedSelection: SplashInstallation.Selection?,
         installedBases: [SplashInstallation.Base] = [],
         tableRule: SharedTableRule = .bf16First,
-        records: AssemblyRecords = .withoutChangeTime
+        records: AssemblyRecords = .withTowerSources
     ) -> ModelStorageReport {
         guard offlineChecksMatch else {
             return ModelStorageReport(location: location, freeBytes: nil, outcome: .unknown)
@@ -187,7 +187,16 @@ extension ModelStorageReport {
         let installationLink = installedSelection?.linkPath()
         // A model served as installed for a local draft or a LoRA adapter.
         var installed = installationLink.map { SplashInstallation.hasVerifiedAssembly(at: $0, records: records) } == true
-        if case .verified = SplashInstallation.reusedBase(among: installedBases, records: records) { installed = true }
+        let base = SplashInstallation.reusedBase(among: installedBases, records: records)
+        if case .verified = base { installed = true }
+        // A base Splash finds is the one it serves or sets up again, whether
+        // or not the selection itself is installed.
+        if base.repairLink != nil { installed = false }
+        // A base Splash sets up again comes from the cache by its own pins
+        // and recorded commits, as the text-only or full installation it is.
+        let cacheLink = base.repairLink ?? installationLink
+        let cacheLanguageOnly = base.repairsLanguageOnly ?? languageOnly
+        let cacheModel = base.repairsModel ?? model
         let present: Bool
         switch subject {
         case .loopAdapter:
@@ -197,19 +206,23 @@ extension ModelStorageReport {
                 || ModelCache.holdsDraft(
                     model,
                     revision: revision,
-                    installationLink: installationLink,
+                    installationLink: cacheLink,
+                    records: records,
                     in: location.path
                 )
         case .model:
             present = installed
                 || ModelCache.holdsModel(
-                    model,
+                    cacheModel,
                     revision: revision,
-                    languageOnly: languageOnly,
-                    installationLink: installationLink,
+                    languageOnly: cacheLanguageOnly,
+                    installationLink: cacheLink,
                     tableRule: tableRule,
+                    records: records,
                     in: location.path
                 )
+                && base.missingRepairDraft(
+                    for: installedSelection, usesBase: !installedBases.isEmpty, records: records, in: location.path) == nil
         }
         return ModelStorageReport(location: location, freeBytes: free, outcome: present ? .alreadyDownloaded : .unknown)
     }
@@ -235,7 +248,7 @@ struct ModelDownloadStatusView: View {
     /// How the selected engine chooses a shared n-gram table.
     var tableRule: SharedTableRule = .bf16First
     /// What the selected engine's file records hold.
-    var records: AssemblyRecords = .withoutChangeTime
+    var records: AssemblyRecords = .withTowerSources
 
     @State private var result: ModelStorageResult?
 

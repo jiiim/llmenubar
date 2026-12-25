@@ -231,11 +231,13 @@ enum ModelCache {
     /// Splash 1.7.8 `install/hub.py:_cached_commits`: commits recorded in
     /// `installationLink/model.json`, followed by `refs/splash/<owner>/<commit>`
     /// newest first.
-    private static func pinnedCommits(of repository: String, installationLink: String, in cache: String) -> [String] {
-        var commits = SplashInstallation.recordedSourceCommits(of: repository, at: installationLink)
+    private static func pinnedCommits(
+        of repository: String, installationLink: String, records: AssemblyRecords, in cache: String
+    ) -> [String] {
+        var commits = SplashInstallation.recordedSourceCommits(of: repository, at: installationLink, records: records)
         var refs: [(commit: String, seconds: Int, nanoseconds: Int)] = []
         let splashRefs = "\(cache)/\(repositoryFolder(repository))/refs/splash"
-        for owner in SplashInstallation.pinOwners(for: installationLink) {
+        for owner in SplashInstallation.pinOwners(for: installationLink, records: records) {
             let folder = "\(splashRefs)/\(owner)"
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
             for name in names where isCommitHash(name) {
@@ -266,6 +268,7 @@ enum ModelCache {
         revision: String = "",
         installationLink: String? = nil,
         allowFallbackSnapshots: Bool = false,
+        records: AssemblyRecords = .withTowerSources,
         in cache: String
     ) -> [String] {
         let trimmed = revision.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -274,7 +277,8 @@ enum ModelCache {
         }
         var candidates: [String] = []
         if let installationLink {
-            candidates.append(contentsOf: pinnedCommits(of: repository, installationLink: installationLink, in: cache))
+            candidates.append(contentsOf: pinnedCommits(
+                of: repository, installationLink: installationLink, records: records, in: cache))
         }
         if let refCommit = commit(forRevision: trimmed, of: repository, in: cache), !candidates.contains(refCommit) {
             candidates.append(refCommit)
@@ -307,9 +311,11 @@ enum ModelCache {
     /// commits the installation recorded come before `refs/<revision>`, as
     /// Splash reads them offline.
     static func cachedFile(
-        _ file: String, of repository: String, revision: String = "", installationLink: String? = nil, in cache: String
+        _ file: String, of repository: String, revision: String = "", installationLink: String? = nil,
+        records: AssemblyRecords = .withTowerSources, in cache: String
     ) -> String? {
-        cachedSnapshotRoots(of: repository, revision: revision, installationLink: installationLink, in: cache)
+        cachedSnapshotRoots(
+            of: repository, revision: revision, installationLink: installationLink, records: records, in: cache)
             .map { "\($0)/\(file)" }
             .first { FileManager.default.fileExists(atPath: $0) }
     }
@@ -491,6 +497,7 @@ enum ModelCache {
         languageOnly: Bool = false,
         installationLink: String? = nil,
         tableRule: SharedTableRule = .bf16First,
+        records: AssemblyRecords = .withTowerSources,
         in cache: String
     ) -> Bool {
         guard let parsed = HubModelFiles.parse(model) else { return false }
@@ -499,6 +506,7 @@ enum ModelCache {
             revision: revision,
             installationLink: installationLink,
             allowFallbackSnapshots: parsed.variant != nil,
+            records: records,
             in: cache
         )
         return roots.contains { root in
@@ -529,6 +537,7 @@ enum ModelCache {
         _ repository: String,
         revision: String = "",
         installationLink: String? = nil,
+        records: AssemblyRecords = .withTowerSources,
         in cache: String
     ) -> Bool {
         let trimmed = repository.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -537,6 +546,7 @@ enum ModelCache {
             of: trimmed,
             revision: revision,
             installationLink: installationLink,
+            records: records,
             in: cache
         ).contains { root in
             let names = Set(files(inSnapshot: root))

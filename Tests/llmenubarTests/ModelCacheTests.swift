@@ -347,48 +347,7 @@ final class ModelCacheTests: XCTestCase {
     }
 
     private func makeGGUFv3Header(architecture: String, tensorTypes: [UInt32] = []) -> Data {
-        var data = Data("GGUF".utf8)
-        func appendUInt32(_ value: UInt32) {
-            var le = value.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        func appendUInt64(_ value: UInt64) {
-            var le = value.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        func appendString(_ text: String) {
-            let bytes = Data(text.utf8)
-            appendUInt64(UInt64(bytes.count))
-            data.append(bytes)
-        }
-        appendUInt32(3) // version 3
-        appendUInt64(UInt64(tensorTypes.count))
-        appendUInt64(3) // metadata kv count
-
-        // Leading scalar + string-array keys exercise skipping before general.architecture.
-        appendString("general.file_type")
-        appendUInt32(4) // uint32
-        appendUInt32(15)
-
-        appendString("tokenizer.ggml.tokens")
-        appendUInt32(9) // array
-        appendUInt32(8) // string elements
-        appendUInt64(2)
-        appendString("a")
-        appendString("b")
-
-        appendString("general.architecture")
-        appendUInt32(8) // string
-        appendString(architecture)
-
-        for (index, typeID) in tensorTypes.enumerated() {
-            appendString("t\(index)")
-            appendUInt32(1) // n_dims
-            appendUInt64(16) // dim[0]
-            appendUInt32(typeID)
-            appendUInt64(0) // offset
-        }
-        return data
+        ggufV3Header(architecture: architecture, tensorTypes: tensorTypes)
     }
 
     private func makeSafetensors(tensors: [String]) -> Data {
@@ -1231,10 +1190,71 @@ final class ModelCacheTests: XCTestCase {
         for version in ["1.7.8", "1.8.0", "1.8.1", "1.8.2"] {
             XCTAssertEqual(build(version).assemblyRecords, .withChangeTime, version)
         }
-        for version in ["1.9.0", "1.9.1", "2.0.0"] {
+        for version in ["1.9.0", "1.9.1", "1.9.1-5-g705ad7ac"] {
             XCTAssertEqual(build(version).assemblyRecords, .withoutChangeTime, version)
         }
-        XCTAssertEqual(SplashBuild.unknown.assemblyRecords, .withoutChangeTime, "an engine not inspected follows the newest rule")
+        for version in ["1.9.2", "2.0.0", "source checkout"] {
+            XCTAssertEqual(build(version).assemblyRecords, .withTowerSources, version)
+        }
+        XCTAssertEqual(SplashBuild.unknown.assemblyRecords, .withTowerSources, "an engine not inspected follows the newest rule")
+    }
+
+    /// `assembly._well_formed` of Splash 1.9.2 takes `tower_sources`, an
+    /// integer beside the record of a tower that was refused or is quantized,
+    /// and no record of an earlier release has it.
+    func testARecordMayCountTheTowerSourcesOfSplash192() throws {
+        func isWellFormed(
+            _ extra: String, towerFormat: String = "none", records: AssemblyRecords
+        ) throws -> Bool {
+            let json = splashRecordJSON(files: "{\"target/M.gguf\": \(splashRecordEntry("/x"))}", extra: extra)
+                .replacingOccurrences(of: "\"vision_format\": \"none\"", with: "\"vision_format\": \"\(towerFormat)\"")
+            let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            return SplashInstallation.isWellFormedRecord(record, records: records)
+        }
+        let refused = ", \"vision_unavailable\": \"its vision tower: not served\", \"tower_sources\": 2"
+        let affine = ", \"tower_sources\": 2"
+        // The record of a tower Splash refused, and of one it takes in MLX's affine format.
+        XCTAssertTrue(try isWellFormed(refused, records: .withTowerSources))
+        XCTAssertTrue(try isWellFormed(affine, towerFormat: "safetensors", records: .withTowerSources))
+        XCTAssertTrue(try isWellFormed("", towerFormat: "safetensors", records: .withTowerSources), "most records hold none")
+        XCTAssertTrue(
+            try isWellFormed(", \"vision_unavailable\": \"its vision tower: not served\"", records: .withTowerSources),
+            "a refusal 1.9.1 recorded holds no count")
+        // The count belongs to a tower that is there or was refused.
+        XCTAssertFalse(try isWellFormed(affine, records: .withTowerSources), "a count with nothing to count")
+        XCTAssertFalse(try isWellFormed(", \"tower_sources\": 2.5", towerFormat: "gguf", records: .withTowerSources))
+        XCTAssertFalse(try isWellFormed(", \"tower_sources\": \"2\"", towerFormat: "gguf", records: .withTowerSources))
+        XCTAssertFalse(try isWellFormed(", \"tower_sources\": true", towerFormat: "gguf", records: .withTowerSources))
+        XCTAssertFalse(try isWellFormed(", \"tower_sources\": null", towerFormat: "gguf", records: .withTowerSources))
+        // An earlier release has no such key and discards a record that holds it.
+        for records in [AssemblyRecords.withChangeTime, .withoutChangeTime] {
+            XCTAssertFalse(try isWellFormed(refused, records: records), "\(records)")
+            XCTAssertFalse(try isWellFormed(affine, towerFormat: "safetensors", records: records), "\(records)")
+        }
+        XCTAssertTrue(try isWellFormed(", \"vision_unavailable\": \"its vision tower: not served\"", records: .withoutChangeTime))
+    }
+
+    /// An assembly with `tower_sources` verifies for Splash 1.9.2 and not for 1.9.1.
+    func testAnAssemblyWithTowerSourcesVerifiesOnlyForSplash192() throws {
+        let directory = try makeDirectory()
+        let blob = directory.appendingPathComponent("blob")
+        try Data("weights".utf8).write(to: blob)
+        let assembly = directory.appendingPathComponent("assembly")
+        try FileManager.default.createDirectory(at: assembly.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: assembly.appendingPathComponent("target/M.gguf").path, withDestinationPath: blob.path)
+        var recorded = stat()
+        XCTAssertEqual(stat(blob.path, &recorded), 0)
+        let mtime = Int64(recorded.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_mtimespec.tv_nsec)
+        let entry = "{\"path\": \"\(blob.path)\", \"bytes\": \(recorded.st_size), \"mtime_ns\": \(mtime), "
+            + "\"digest\": \"\(String(repeating: "b", count: 40))\"}"
+        let json = splashRecordJSON(
+            files: "{\"target/M.gguf\": \(entry)}",
+            extra: ", \"vision_unavailable\": \"its vision tower: not served\", \"tower_sources\": 2")
+        try Data(json.utf8).write(to: assembly.appendingPathComponent("model.json"))
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: .withTowerSources))
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: .withoutChangeTime), "1.9.1 discards it")
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: .withChangeTime), "1.8.2 discards it")
     }
 
     func testSplash178KeepsNoTableAndAsksForTheQ8OneWhereBothAreListed() async throws {
@@ -1456,6 +1476,205 @@ final class ModelCacheSettingTests: XCTestCase {
 }
 
 extension ModelCacheTests {
+    private func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A Mac with an external disk, UUID A, that was `/Volumes/aa` when its
+    /// models were installed and is `/Volumes/aa 1` now, and a disk B.
+    private var renamedDisk: SplashInstallation.PinOwnerProbe {
+        SplashInstallation.PinOwnerProbe(
+            volume: { path in
+                if path.hasPrefix("/Volumes/aa 1") { return "A" }
+                if path.hasPrefix("/Volumes/bb") { return "B" }
+                return "INTERNAL"
+            },
+            disks: { ["/Volumes/Macintosh HD", "/Volumes/aa 1", "/Volumes/bb"] },
+            records: {
+                [
+                    (owner: "installed-as-aa", link: "/Volumes/aa/models/o/m-GGUF:Q4", volume: "A"),
+                    (owner: "installed-on-bb", link: "/Volumes/bb/models/o/m-GGUF:Q4", volume: "B"),
+                    (owner: "another-model", link: "/Volumes/aa/models/x/y", volume: "A"),
+                    (owner: "installed-as-aa-too", link: "/Volumes/aa//models/o/m-GGUF:Q4", volume: "A"),
+                ]
+            }
+        )
+    }
+
+    /// Splash 1.9.2 (`hub.pin_owners`) also takes the pins that a disk's earlier
+    /// names recorded, found by its volume's UUID; an earlier release does not.
+    func testSplash192FindsThePinsOfADisksEarlierName() {
+        let link = "/Volumes/aa 1/models/o/m-GGUF:Q4"
+        let own = sha256(link)
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: link, records: .withTowerSources, probe: renamedDisk),
+            [own, "installed-as-aa", "installed-as-aa-too"],
+            "the link as it is named now, and the owners that recorded it under the disk's other name")
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: link, records: .withoutChangeTime, probe: renamedDisk), [own], "Splash 1.9.1")
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: link, records: .withChangeTime, probe: renamedDisk), [own], "Splash 1.8.2")
+        // The disk under the name it had: its own record is the link's own owner.
+        let installed = [(owner: own, link: link, volume: "A")]
+        let unchanged = SplashInstallation.PinOwnerProbe(
+            volume: renamedDisk.volume, disks: renamedDisk.disks, records: { installed })
+        XCTAssertEqual(SplashInstallation.pinOwners(for: link, records: .withTowerSources, probe: unchanged), [own])
+        // A disk that is not mounted names no earlier link.
+        let away = SplashInstallation.PinOwnerProbe(volume: renamedDisk.volume, disks: { [] }, records: renamedDisk.records)
+        XCTAssertEqual(SplashInstallation.pinOwners(for: link, records: .withTowerSources, probe: away), [own])
+        // A link outside /Volumes has no disk to rename.
+        let inside = "/private/tmp/m/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        XCTAssertEqual(
+            SplashInstallation.pinOwners(for: inside, records: .withTowerSources, probe: renamedDisk),
+            ["8107f12e15d5e23ea90c231bf93e3626b2db22e6f05f4918e2594671c367675d"],
+            "the owner of Splash 1.7.8's vectors")
+    }
+
+    func testAPathOnAnotherDiskIsFoundByItsVolumeLikeSplashFindsIt() {
+        let probe = renamedDisk
+        XCTAssertEqual(
+            SplashInstallation.onVolume("/Volumes/aa/models/o", "A", probe: probe), "/Volumes/aa 1/models/o")
+        XCTAssertEqual(
+            SplashInstallation.onVolume("/Volumes/aa 1/models/o", "A", probe: probe), "/Volumes/aa 1/models/o",
+            "the disk keeps the name")
+        XCTAssertNil(SplashInstallation.onVolume("/Volumes/cc/models/o", "C", probe: probe), "a disk that is away")
+        XCTAssertEqual(
+            SplashInstallation.onVolume("/Users/x/models", "A", probe: probe), "/Users/x/models",
+            "a path outside /Volumes stays")
+    }
+
+    /// `assembly.relink`: a selection an earlier release linked by the models
+    /// folder's absolute path is linked again, by a relative one, when that
+    /// folder was renamed. 1.9.2 does it at the start of a start.
+    func testARenamedModelsFolderIsFoundThroughItsResolvedAssembly() throws {
+        let directory = try makeDirectory()
+        let blob = directory.appendingPathComponent("blob")
+        try Data("weights".utf8).write(to: blob)
+        let models = directory.appendingPathComponent("models-renamed")
+        let digest = String(repeating: "c", count: 64)
+        let assembly = models.appendingPathComponent(".resolved/\(digest)")
+        let selections = models.appendingPathComponent(".selections")
+        try FileManager.default.createDirectory(at: assembly.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: selections, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: assembly.appendingPathComponent("target/M.gguf").path, withDestinationPath: blob.path)
+        var recorded = stat()
+        XCTAssertEqual(stat(blob.path, &recorded), 0)
+        let mtime = Int64(recorded.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_mtimespec.tv_nsec)
+        let entry = "{\"path\": \"\(blob.path)\", \"bytes\": \(recorded.st_size), \"mtime_ns\": \(mtime), "
+            + "\"digest\": \"\(String(repeating: "b", count: 40))\"}"
+        try Data(splashRecordJSON(files: "{\"target/M.gguf\": \(entry)}").utf8)
+            .write(to: assembly.appendingPathComponent("model.json"))
+
+        // Linked by the name the folder had.
+        let link = selections.appendingPathComponent(String(repeating: "d", count: 64))
+        try FileManager.default.createSymbolicLink(
+            atPath: link.path, withDestinationPath: directory.path + "/models/.resolved/\(digest)")
+        XCTAssertEqual(SplashInstallation.assemblyFolder(of: link.path, records: .withTowerSources), assembly.path)
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: link.path, records: .withTowerSources))
+        XCTAssertFalse(
+            SplashInstallation.hasVerifiedAssembly(at: link.path, records: .withoutChangeTime),
+            "1.9.1 does not link again")
+        XCTAssertEqual(SplashInstallation.assemblyFolder(of: link.path, records: .withoutChangeTime), link.path)
+
+        // Linked by a path from its own folder, or to a folder that is not there.
+        let relative = selections.appendingPathComponent(String(repeating: "e", count: 64))
+        try FileManager.default.createSymbolicLink(atPath: relative.path, withDestinationPath: "../.resolved/\(digest)")
+        XCTAssertEqual(SplashInstallation.assemblyFolder(of: relative.path, records: .withTowerSources), relative.path)
+        XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: relative.path, records: .withTowerSources))
+        let gone = selections.appendingPathComponent(String(repeating: "f", count: 64))
+        try FileManager.default.createSymbolicLink(atPath: gone.path, withDestinationPath: "/nowhere/.resolved/\(String(repeating: "9", count: 64))")
+        XCTAssertEqual(SplashInstallation.assemblyFolder(of: gone.path, records: .withTowerSources), gone.path)
+        XCTAssertFalse(SplashInstallation.hasVerifiedAssembly(at: gone.path, records: .withTowerSources))
+    }
+
+    func testTheSystemProbeEndsItsSearchForAVolumeOnAPathWithoutAParent() throws {
+        let probe = SplashInstallation.PinOwnerProbe.system()
+        XCTAssertNil(probe.volume(""))
+        XCTAssertNil(probe.volume("no/such/folder"))
+        let directory = try makeDirectory()
+        XCTAssertEqual(
+            probe.volume(directory.appendingPathComponent("not/yet/here").path), probe.volume(directory.path),
+            "the nearest folder that is there")
+        XCTAssertNotNil(probe.volume(directory.path))
+    }
+
+    func testRecordedSourceCommitsMatchesRepositoryCaseInsensitivelyForSplash192() throws {
+        let installation = try makeDirectory()
+        let targetCommit = String(repeating: "a", count: 40)
+        let draftCommit = "0123456789abcdef0123456789abcdef01234567"
+        let json = """
+        {"version": 1, "model": "unsloth/Qwen4-35B-A3B-GGUF:Q4", "family": "Qwen4-35B-A3B", "target_format": "gguf",
+         "vision_format": "none", "metadata": "\(String(repeating: "c", count: 64))",
+         "sources": {"target": {"repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "\(targetCommit)"},
+                     "draft": {"repo": "incoai/Qwen4-35B-A3B-DFlash2", "revision": "\(draftCommit)"}},
+         "files": {}}
+        """
+        try Data(json.utf8).write(to: installation.appendingPathComponent("model.json"))
+
+        for records in [AssemblyRecords.withTowerSources, .withoutChangeTime, .withChangeTime] {
+            XCTAssertEqual(
+                SplashInstallation.recordedSourceCommits(
+                    of: "unsloth/Qwen4-35B-A3B-GGUF", at: installation.path, records: records),
+                [targetCommit], "\(records)")
+            XCTAssertEqual(
+                SplashInstallation.recordedSourceCommits(
+                    of: "incoai/Qwen4-35B-A3B-DFlash2", at: installation.path, records: records),
+                [draftCommit], "\(records)")
+        }
+        XCTAssertEqual(
+            SplashInstallation.recordedSourceCommits(
+                of: "Unsloth/Qwen4-35B-A3B-GGUF", at: installation.path, records: .withTowerSources),
+            [targetCommit])
+        XCTAssertEqual(
+            SplashInstallation.recordedSourceCommits(
+                of: "INCOAI/qwen4-35b-a3b-dflash2", at: installation.path, records: .withTowerSources),
+            [draftCommit])
+        for records in [AssemblyRecords.withoutChangeTime, .withChangeTime] {
+            XCTAssertEqual(
+                SplashInstallation.recordedSourceCommits(
+                    of: "Unsloth/Qwen4-35B-A3B-GGUF", at: installation.path, records: records),
+                [], "\(records)")
+            XCTAssertEqual(
+                SplashInstallation.recordedSourceCommits(
+                    of: "INCOAI/qwen4-35b-a3b-dflash2", at: installation.path, records: records),
+                [], "\(records)")
+        }
+
+        let cache = try makeDirectory()
+        let snapshot = cache.appendingPathComponent("models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/\(targetCommit)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-Q4.gguf"))
+
+        for records in [AssemblyRecords.withTowerSources, .withoutChangeTime, .withChangeTime] {
+            XCTAssertTrue(
+                ModelCache.holdsModel(
+                    "unsloth/Qwen4-35B-A3B-GGUF:Q4", languageOnly: true, installationLink: installation.path,
+                    records: records, in: cache.path),
+                "\(records)")
+        }
+        XCTAssertTrue(
+            ModelCache.holdsModel(
+                "Unsloth/Qwen4-35B-A3B-GGUF:Q4", languageOnly: true, installationLink: installation.path,
+                records: .withTowerSources, in: cache.path))
+        for records in [AssemblyRecords.withoutChangeTime, .withChangeTime] {
+            XCTAssertFalse(
+                ModelCache.holdsModel(
+                    "Unsloth/Qwen4-35B-A3B-GGUF:Q4", languageOnly: true, installationLink: installation.path,
+                    records: records, in: cache.path),
+                "\(records)")
+        }
+    }
+
+    func testTheKernelNamesAPathAsItIs() throws {
+        let directory = try makeDirectory()
+        let resolved = SplashInstallation.resolvePath(directory.path)
+        XCTAssertEqual(SplashInstallation.kernelPath(of: resolved), resolved)
+        XCTAssertEqual(
+            SplashInstallation.kernelPath(of: resolved + "/not/there"), resolved + "/not/there",
+            "the folders that are not there follow the nearest one that is")
+    }
+
     /// Splash 1.8.1 records a third source, `tokenizer`, for a Qwen4 checkpoint
     /// that keeps only a tiktoken tokenizer (`assembly._well_formed`).
     func testARecordMayNameATokenizerSourceBesideTargetAndDraft() throws {
@@ -1483,6 +1702,53 @@ extension ModelCacheTests {
 
 /// A `model.json` of the shape Splash 1.8.0 builds (`assembly._well_formed`):
 /// `files` is the JSON of its entries, `extra` more top-level keys.
+/// A GGUF version 3 header of `architecture` with one tensor of each of
+/// `tensorTypes`, which is all the app reads of a file.
+func ggufV3Header(architecture: String, tensorTypes: [UInt32] = []) -> Data {
+    var data = Data("GGUF".utf8)
+    func appendUInt32(_ value: UInt32) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+    }
+    func appendUInt64(_ value: UInt64) {
+        var le = value.littleEndian
+        withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+    }
+    func appendString(_ text: String) {
+        let bytes = Data(text.utf8)
+        appendUInt64(UInt64(bytes.count))
+        data.append(bytes)
+    }
+    appendUInt32(3) // version 3
+    appendUInt64(UInt64(tensorTypes.count))
+    appendUInt64(3) // metadata kv count
+
+    // Leading scalar + string-array keys exercise skipping before general.architecture.
+    appendString("general.file_type")
+    appendUInt32(4) // uint32
+    appendUInt32(15)
+
+    appendString("tokenizer.ggml.tokens")
+    appendUInt32(9) // array
+    appendUInt32(8) // string elements
+    appendUInt64(2)
+    appendString("a")
+    appendString("b")
+
+    appendString("general.architecture")
+    appendUInt32(8) // string
+    appendString(architecture)
+
+    for (index, typeID) in tensorTypes.enumerated() {
+        appendString("t\(index)")
+        appendUInt32(1) // n_dims
+        appendUInt64(16) // dim[0]
+        appendUInt32(typeID)
+        appendUInt64(0) // offset
+    }
+    return data
+}
+
 func splashRecordJSON(files: String, version: Int = 1, extra: String = "") -> String {
     let digest = String(repeating: "a", count: 64)
     return """

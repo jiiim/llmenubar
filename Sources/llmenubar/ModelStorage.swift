@@ -506,7 +506,7 @@ struct ModelStorageReport: Equatable, Sendable {
         token: String = "",
         installationLink: String? = nil,
         tableRule: SharedTableRule = .bf16First,
-        records: AssemblyRecords = .withoutChangeTime
+        records: AssemblyRecords = .withTowerSources
     ) async -> ModelStorageReport {
         let free = ModelCache.freeBytes(at: location.path)
         guard let parsed = HubModelFiles.parse(model) else {
@@ -686,7 +686,7 @@ struct ModelStorageCheck: Hashable {
     /// How the selected engine chooses a shared n-gram table.
     var tableRule: SharedTableRule = .bf16First
     /// What the selected engine's file records hold.
-    var records: AssemblyRecords = .withoutChangeTime
+    var records: AssemblyRecords = .withTowerSources
 }
 
 struct ModelStorageResult {

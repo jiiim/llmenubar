@@ -141,7 +141,7 @@ extension SettingsView {
                     Picker("Activations", selection: $editor.draft.activations) {
                         ForEach(ServerConfiguration.Activations.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Text("The model default is Auto, except for Inkling-2 on Splash 1.7.4 and later, Qwen4-35B-A3B on 1.7.6 and later and Muse Glimmer on 1.9.0 and later, where it is 16-bit. Auto rounds activations to 8 bits where the GPU multiplies them twice as fast (M5 and later) and keeps them 16-bit elsewhere. 16-bit keeps every activation 16-bit, for evaluations and parity.")
+                    Text(ServerConfiguration.Activations.note(for: derived.build))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let error = validationErrors[.activations] {
