@@ -534,6 +534,11 @@ final class ConfigurationValidationTests: XCTestCase {
                            "Splash applies no LoRA adapter to Mistral 5 Nano. Choose another model, or use None.", model)
             config.loraPath = ""
         }
+        // Splash has applied none to Inkling 2 in any release that takes one.
+        config.huggingFaceModel = "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M"
+        config.loraPath = "/models/adapter"
+        XCTAssertEqual(config.validationErrors(derived: derived)[.loraPath],
+                       "Splash applies no LoRA adapter to Inkling 2. Choose another model, or use None.")
         // Another family keeps what it had.
         config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
         config.loraPath = "/models/adapter"

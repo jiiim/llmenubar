@@ -497,11 +497,14 @@ extension ServerConfiguration.Config {
             }
         }
         if !loraPath.isEmpty {
-            if !derived.leavesModelIdentityToSplash,
-               ModelFamily.isMistral5(self, localIdentity: derived.localModelIdentity) {
-                // Splash refuses it when it prepares the model, after the
-                // download: no layout of the family takes an adapter.
-                fail(.loraPath, "Splash applies no LoRA adapter to Mistral 5 Nano. Choose another model, or use None.")
+            // Splash refuses one on these families when it prepares the model,
+            // after the download: no layout of theirs takes an adapter.
+            let refusing = derived.leavesModelIdentityToSplash ? nil
+                : ModelFamily.isMistral5(self, localIdentity: derived.localModelIdentity) ? "Mistral 5 Nano"
+                : ModelFamily.isInkling(self, localIdentity: derived.localModelIdentity) ? "Inkling 2"
+                : nil
+            if let refusing {
+                fail(.loraPath, "Splash applies no LoRA adapter to \(refusing). Choose another model, or use None.")
             } else if !PathText.isAbsolute(loraPath) {
                 fail(.loraPath, "Choose the adapter's folder with the Choose button.")
             } else if let issue = derived.loraIssue {

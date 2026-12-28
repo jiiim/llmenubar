@@ -211,7 +211,7 @@ extension SettingsView {
                     "Adapter",
                     field: .lora,
                     errorKey: .loraPath,
-                    help: "The folder of a PEFT LoRA adapter, which holds adapter_config.json and adapter_model.safetensors. Splash applies it as the model runs and leaves the model's own files as they are. Use an adapter trained for this model; Splash applies none to Mistral 5 Nano. Needs Splash 1.8.1 or later."
+                    help: "The folder of a PEFT LoRA adapter, which holds adapter_config.json and adapter_model.safetensors. Splash applies it as the model runs and leaves the model's own files as they are. Use an adapter trained for this model; Splash applies none to Inkling 2 or Mistral 5 Nano. Needs Splash 1.8.1 or later."
                 )
                 Button("Use None") { editor.draft.loraPath = ""; requestDerivedRefresh() }
                     .disabled(draft.loraPath.isEmpty)
