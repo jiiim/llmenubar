@@ -21,8 +21,11 @@ final class SuggestedModelsTests: XCTestCase {
         let flash = SuggestedModel.flashNext, qwen4 = SuggestedModel.qwen4
         let dense = SuggestedModel.dense27B, inkling = SuggestedModel.inklingMini
         let bonsai25 = SuggestedModel.bonsai25, bonsai2 = SuggestedModel.bonsai2
-        let muse = SuggestedModel.museGlimmer
-        for version in ["1.9.0", "1.9.0-2-g705ad7ac", "1.10.0", "2.0.0"] {
+        let muse = SuggestedModel.museGlimmer, mistral = SuggestedModel.mistral5Nano
+        for version in ["1.9.3", "1.9.3-2-g705ad7ac", "1.10.0", "2.0.0"] {
+            XCTAssertEqual(names(build(version)), [flash, mistral, qwen4, dense, muse, inkling, bonsai25, bonsai2], version)
+        }
+        for version in ["1.9.0", "1.9.0-2-g705ad7ac", "1.9.2", "1.9.2-5-g705ad7ac"] {
             XCTAssertEqual(names(build(version)), [flash, qwen4, dense, muse, inkling, bonsai25, bonsai2], version)
         }
         for version in ["1.7.6", "1.7.8", "1.7.6-2-g705ad7ac", "1.8.2", "1.8.2-5-g705ad7ac"] {
@@ -48,6 +51,7 @@ final class SuggestedModelsTests: XCTestCase {
     func testAModelsTitleGivesTheMemoryItsQuantsNeed() {
         XCTAssertEqual(SuggestedModel.all.map(\.menuTitle), [
             "Qwen3.8 Flash Next (64–192 GB)",
+            "Mistral-5-Nano (48–96 GB)",
             "Qwen4-35B-A3B (32–64 GB)",
             "Qwen3.8 27B (24–64 GB)",
             "Muse-Glimmer-1.5-30B (32–48 GB)",
@@ -58,7 +62,9 @@ final class SuggestedModelsTests: XCTestCase {
     }
 
     func testEveryQuantOfEachRepositoryIsListedOnce() {
-        XCTAssertEqual(SuggestedModel.all.map(\.quants.count), [12, 22, 25, 14, 10, 1, 1])
+        // Mistral 5 Nano's are Unsloth's six and the two files of other
+        // repositories that Splash 1.9.3 suggests.
+        XCTAssertEqual(SuggestedModel.all.map(\.quants.count), [12, 8, 22, 25, 14, 10, 1, 1])
         for model in SuggestedModel.all {
             XCTAssertEqual(Set(model.quants.map(\.variant)).count, model.quants.count, model.name)
             XCTAssertEqual(model.quants.map(\.heldGiB), model.quants.map(\.heldGiB).sorted(by: >), model.name)
@@ -207,6 +213,49 @@ final class SuggestedModelsTests: XCTestCase {
         XCTAssertEqual(quant.menuTitle, "UD-Q8_K_XL, 64 GB")
         XCTAssertEqual(qwen4.modelID(quant), "unsloth/Qwen4-35B-A3B-GGUF:UD-Q8_K_XL")
         XCTAssertEqual(SuggestedModel.memoryGB(physicalMemory: 128 << 30), 128)
+    }
+
+    /// Mistral 5 Nano's list is its repository's GGUFs and, of two other
+    /// repositories, the files Splash 1.9.3 suggests.
+    func testMistral5NanoIsSuggestedForTheMacThatHoldsItWhole() throws {
+        let mistral = try model(SuggestedModel.mistral5Nano)
+        XCTAssertEqual(mistral.minimumSplash, SplashVersion(1, 9, 3))
+        XCTAssertEqual(mistral.repository, "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF")
+        let own = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:"
+        XCTAssertEqual(
+            mistral.quants.map(mistral.modelID),
+            [
+                "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp",
+                own + "UD-Q8_K_XL", own + "UD-Q4_K_XL", own + "UD-Q3_K_XL",
+                own + "UD-IQ3_XXS", own + "UD-Q2_K_XL",
+                "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS",
+                own + "UD-IQ2_XXS",
+            ]
+        )
+        XCTAssertEqual(mistral.quants.map(\.menuTitle), [
+            "oQ4e-mtp (MLX), 96 GB", "UD-Q8_K_XL, 96 GB", "UD-Q4_K_XL, 96 GB", "UD-Q3_K_XL, 96 GB",
+            "UD-IQ3_XXS, 64 GB", "UD-Q2_K_XL, 64 GB", "IQ3_XXS (ISTA-DASLab), 64 GB", "UD-IQ2_XXS, 48 GB",
+        ])
+        // Every file is a model of its own family, in a name the app reads as one.
+        for quant in mistral.quants {
+            XCTAssertTrue(ModelFamily.isMistral5(config(model: mistral.modelID(quant))), mistral.modelID(quant))
+        }
+    }
+
+    /// Each Mac size is offered as fitting what it holds whole; Splash runs
+    /// this model on less by streaming experts from the SSD, which no
+    /// suggestion counts on.
+    func testMistral5NanoFitsByMacSize() throws {
+        let mistral = try model(SuggestedModel.mistral5Nano)
+        let fitting = SuggestedQuant.macSizes.map { mistral.quants(forMacWith: $0).fitting.count }
+        XCTAssertEqual(SuggestedQuant.macSizes, [16, 18, 24, 32, 36, 48, 64, 96, 128, 192, 256, 512])
+        XCTAssertEqual(fitting, [0, 0, 0, 0, 0, 1, 4, 8, 8, 8, 8, 8])
+    }
+
+    private func config(model: String) -> ServerConfiguration.Config {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = model
+        return config
     }
 
     func testNoModelIsUnquantized() {

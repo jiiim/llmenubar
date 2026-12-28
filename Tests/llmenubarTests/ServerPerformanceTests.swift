@@ -172,6 +172,52 @@ final class ServerPerformanceTests: XCTestCase {
         XCTAssertTrue(parser.sawRequestActivity)
     }
 
+    /// From Splash 1.9.3 a console line starts with the date as well as the
+    /// time, `2026-12-25 23:59:59 Done · …`: every record is read as it was.
+    func testTheLinesOfSplash193StartWithTheDate() {
+        var parser = ServerPerformanceLogParser()
+        XCTAssertEqual(
+            parser.ingest(Data("2026-12-25 19:17:29 Started · request 7 · input 131 · cached 0 · effort absent · thinking on\n".utf8)),
+            []
+        )
+        XCTAssertTrue(parser.sawRequestActivity)
+        _ = parser.ingest(Data("2026-12-25 19:17:30 TTFT of request 7: 500 ms: own prefill 500, claim wait 0\n".utf8))
+        XCTAssertEqual(parser.rates.prefill ?? 0, 262, accuracy: 0.001)
+        XCTAssertEqual(
+            parser.ingest(Data("2026-12-25 19:17:40 Done · request 7 · input 131 · cached 0 · output 759 · TTFT 1.0s · 74.2 tok/s\n".utf8)),
+            [ServerPerformance(phase: .generation, tokensPerSecond: 74.2)]
+        )
+        XCTAssertEqual(
+            parser.ingest(Data("2026-12-25 19:20:13 Stopping · releasing engine resources\n".utf8)),
+            [.idle]
+        )
+        _ = parser.ingest(Data("2026-12-25 03:56:13 Weights released after 600 s without a request; the next request restores them\n".utf8))
+        XCTAssertEqual(parser.weightsEvent, .released)
+        _ = parser.ingest(Data("2026-12-25 03:58:02 Weights restored in 1.84 s\n".utf8))
+        XCTAssertEqual(parser.weightsEvent, .restored)
+        // A line split in the middle of its date waits for the rest.
+        XCTAssertTrue(parser.ingest(Data("2026-12-25 19:17:40 Done · request 8 · input 5 · cached 0 · output 4 · 9.".utf8)).isEmpty)
+        XCTAssertEqual(
+            parser.ingest(Data("5 tok/s\n".utf8)),
+            [ServerPerformance(phase: .generation, tokensPerSecond: 9.5)]
+        )
+    }
+
+    func testADateThatIsNoDateIsNoTimestamp() {
+        var parser = ServerPerformanceLogParser()
+        let lines = """
+        2026-12-25 Done · input 1 · output 1 · 9.0 tok/s
+        2026-12-25T19:17:40 Done · input 1 · output 1 · 9.0 tok/s
+        2026/12/25 19:17:40 Done · input 1 · output 1 · 9.0 tok/s
+        26-12-25 19:17:40 Done · input 1 · output 1 · 9.0 tok/s
+        2026-12-25  19:17:40 Done · input 1 · output 1 · 9.0 tok/s
+        2026-12-25 19:17:4 Done · input 1 · output 1 · 9.0 tok/s
+        xxxx-12-25 19:17:40 Done · input 1 · output 1 · 9.0 tok/s
+        """
+        XCTAssertTrue(parser.ingest(Data((lines + "\n").utf8)).isEmpty)
+        XCTAssertFalse(parser.sawRequestActivity, "no line here is a request record")
+    }
+
     func testIgnoresUnrelatedAndMisleadingLines() {
         var parser = ServerPerformanceLogParser()
         let lines = """

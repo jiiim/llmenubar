@@ -83,6 +83,15 @@ enum SplashModel {
     private struct GGUFHeaderSummary {
         let architecture: String?
         let tensorTypes: Set<UInt32>?
+        var projectorType: String? = nil
+    }
+
+    /// What Splash reads of a GGUF vision projector to choose one.
+    struct GGUFProjector: Equatable, Sendable {
+        let precision: GGUFProjectorPrecision
+        /// `clip.projector_type`, else `clip.vision.projector_type`
+        /// (`install/gguf.py:projector_type`): which tower it is of.
+        let type: String?
     }
 
     private static func readGGUFHeader(atPath path: String, readTensors: Bool) -> GGUFHeaderSummary? {
@@ -151,6 +160,8 @@ enum SplashModel {
         else { return nil }
 
         var architecture: String?
+        var projectorType: String?
+        var visionProjectorType: String?
         for _ in 0..<keyCount {
             guard let keyLength = readUInt64() else { return nil }
             let key: String?
@@ -174,6 +185,17 @@ enum SplashModel {
                 }
                 continue
             }
+            if readTensors, valueType == 8, key == "clip.projector_type" || key == "clip.vision.projector_type" {
+                guard let valueLength = readUInt64() else { return nil }
+                guard valueLength <= 256 else {
+                    guard skipBytes(valueLength) else { return nil }
+                    continue
+                }
+                guard let bytes = readExact(Int(valueLength)) else { return nil }
+                let value = String(data: bytes, encoding: .utf8)
+                if key == "clip.projector_type" { projectorType = value } else { visionProjectorType = value }
+                continue
+            }
             guard skipValue(valueType) else { return nil }
         }
 
@@ -193,7 +215,8 @@ enum SplashModel {
             else { return nil }
             types.insert(tensorType)
         }
-        return GGUFHeaderSummary(architecture: architecture, tensorTypes: types)
+        return GGUFHeaderSummary(
+            architecture: architecture, tensorTypes: types, projectorType: projectorType ?? visionProjectorType)
     }
 
     /// Reads `general.architecture` from a GGUF v3 file header without mapping
@@ -209,6 +232,12 @@ enum SplashModel {
     /// type in `{F32 (0), F16 (1), Q8_0 (8), BF16 (30)}`, yielding the first
     /// present in `(Q8_0, F16, BF16, F32)`. Nil when unreadable or unusable.
     static func ggufProjectorPrecision(atPath path: String) -> GGUFProjectorPrecision? {
+        ggufProjector(atPath: path)?.precision
+    }
+
+    /// The precision, as `ggufProjectorPrecision`, and the type of the
+    /// projector at `path`. Nil where the precision is.
+    static func ggufProjector(atPath path: String) -> GGUFProjector? {
         guard let summary = readGGUFHeader(atPath: path, readTensors: true),
               summary.architecture == "clip",
               let types = summary.tensorTypes,
@@ -216,11 +245,13 @@ enum SplashModel {
         else { return nil }
         let supported: Set<UInt32> = [0, 1, 8, 30]
         guard types.isSubset(of: supported) else { return nil }
-        if types.contains(8) { return .q8_0 }
-        if types.contains(1) { return .f16 }
-        if types.contains(30) { return .bf16 }
-        if types.contains(0) { return .f32 }
-        return nil
+        let precision: GGUFProjectorPrecision
+        if types.contains(8) { precision = .q8_0 }
+        else if types.contains(1) { precision = .f16 }
+        else if types.contains(30) { precision = .bf16 }
+        else if types.contains(0) { precision = .f32 }
+        else { return nil }
+        return GGUFProjector(precision: precision, type: summary.projectorType)
     }
 
     enum LocalModelKind: Equatable, Sendable {

@@ -434,13 +434,148 @@ final class ConfigurationValidationTests: XCTestCase {
         config.modelPath = "/models/m.gguf"
         var derived = SplashDerivedState()
         derived.leavesModelIdentityToSplash = true
-        for text in ["Done.<|end_message|>", "Done.<|eom|>", "Done.</think>"] {
+        for text in ["Done.<|end_message|>", "Done.<|eom|>", "Done.[/THINK]", "Done.</think>"] {
             config.thinkingEndText = text
             XCTAssertNil(config.validationErrors(derived: derived)[.thinkingEndText], text)
         }
         config.thinkingEndText = "Done."
         XCTAssertEqual(config.validationErrors(derived: derived)[.thinkingEndText],
-                       "The text must end with </think>, <|end_message|> or <|eom|>.")
+                       "The text must end with </think>, <|end_message|>, <|eom|> or [/THINK].")
+    }
+
+    /// Splash 1.9.3's `thinking_end_tokens` wants the model's own close
+    /// (`think_close`, `[/THINK]`) as the last token; `</think>` stands for it.
+    func testAMistral5NanoModelMayEndItsThinkingWithItsOwnClose() {
+        var config = valid()
+        for model in ["unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS",
+                      "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"] {
+            config.huggingFaceModel = model
+            for good in ["Done.</think>", "Done.[/THINK]", "Done.[/THINK] \n"] {
+                config.thinkingEndText = good
+                XCTAssertNil(config.validationErrors()[.thinkingEndText], "\(model): \(good)")
+            }
+            config.thinkingEndText = "Done."
+            XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think> or [/THINK].", model)
+            config.thinkingEndText = "Done.<|eom|>"
+            XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think> or [/THINK].",
+                           "Muse Glimmer's close is not Mistral's")
+        }
+        // Another model's own close is not Mistral's.
+        config.huggingFaceModel = "unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL"
+        config.thinkingEndText = "Done.[/THINK]"
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think> or <|eom|>.")
+        config.huggingFaceModel = "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        XCTAssertEqual(config.validationErrors()[.thinkingEndText], "The text must end with </think>.")
+        // A local model, by what it is called and by what its folder holds.
+        config.modelSource = .local
+        config.modelPath = "/models/NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS-00001-of-00004.gguf"
+        var derived = SplashDerivedState()
+        derived.localModelIdentity = "nemochonk-nano-95b-a7b-preview"
+        XCTAssertNil(config.validationErrors(derived: derived)[.thinkingEndText])
+        derived.localModelIdentity = "mistral_large5 mistrallarge5forconditionalgeneration"
+        XCTAssertNil(config.validationErrors(derived: derived)[.thinkingEndText])
+    }
+
+    /// Mistral 5 Nano serves its whole native window, 1,048,576 tokens, with no YaRN
+    /// past it, as Splash 1.9.3's descriptor states (`maximumContextTokens`).
+    func testMistral5NanoServesTheMillionTokenWindow() {
+        func derived(_ version: String) -> SplashDerivedState {
+            var state = SplashDerivedState()
+            state.build = SplashBuild(identity: .splash(version: version), serveFlags: [])
+            return state
+        }
+        var config = valid()
+        config.huggingFaceModel = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS"
+        for text in ["1024K", "1048576", "1M", "auto"] {
+            config.maxContext = text
+            XCTAssertNil(config.validationErrors(derived: derived("1.9.3"))[.maxContext], text)
+        }
+        config.maxContext = "1048577"
+        XCTAssertTrue(config.validationErrors(derived: derived("1.9.3"))[.maxContext]?.contains("up to 1048576 ") == true)
+        // A local model by its folder's files or its checkpoint's configuration.
+        config.modelSource = .local
+        config.modelPath = "/models/NemoChonk"
+        config.maxContext = "1024K"
+        var local = derived("1.9.3")
+        local.localModelIdentity = "nemochonk-nano-95b-a7b-preview"
+        XCTAssertNil(config.validationErrors(derived: local)[.maxContext])
+        local.localModelIdentity = "mistral_large5 mistrallarge5forconditionalgeneration"
+        XCTAssertNil(config.validationErrors(derived: local)[.maxContext])
+        local.localModelIdentity = "qwen3.8-27b"
+        XCTAssertTrue(config.validationErrors(derived: local)[.maxContext]?.contains("up to 1010000 ") == true)
+    }
+
+    /// Splash refuses what it keeps for Qwen4 or Muse Glimmer on Mistral 5 Nano:
+    /// no loop adapter, no 4-bit KV cache of either kind, no packed INT4 draft;
+    /// and, from its descriptor, no LoRA adapter.
+    func testMistral5NanoTakesNothingThatIsKeptForAnotherFamily() {
+        let flags: Set<String> = ["--model", "--port", "--host", "--kv-format", "--loop-adapter", "--lora"]
+        var derived = SplashDerivedState()
+        derived.build = SplashBuild(identity: .splash(version: "1.9.3"), serveFlags: flags)
+        var config = valid()
+        for model in ["unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS",
+                      "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS",
+                      "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"] {
+            config.huggingFaceModel = model
+            XCTAssertFalse(ModelFamily.allowsLoopAdapter(config), model)
+            XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config), model)
+            config.loopAdapterPath = "sliderforthewin/Looped-Qwen4-35B-A3B:mlx/default_t2"
+            XCTAssertTrue(config.validationErrors(derived: derived)[.loopAdapterPath]?.contains("Qwen4-35B-A3B") == true, model)
+            config.loopAdapterPath = ""
+            config.kvFormat = .nvfp4
+            XCTAssertTrue(config.validationErrors(derived: derived)[.kvFormat]?.contains("Qwen4-35B-A3B") == true, model)
+            config.kvFormat = .q4gs32zpf16
+            XCTAssertTrue(config.validationErrors(derived: derived)[.kvFormat]?.contains("Muse Glimmer") == true, model)
+            config.kvFormat = .bf16
+            XCTAssertNil(config.validationErrors(derived: derived)[.kvFormat], "the 16-bit cache is every model's")
+            config.kvFormat = .standard
+            config.loraPath = "/models/adapter"
+            XCTAssertEqual(config.validationErrors(derived: derived)[.loraPath],
+                           "Splash applies no LoRA adapter to Mistral 5 Nano. Choose another model, or use None.", model)
+            config.loraPath = ""
+        }
+        // Another family keeps what it had.
+        config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
+        config.loraPath = "/models/adapter"
+        XCTAssertNil(config.validationErrors(derived: derived)[.loraPath])
+        // The launch leaves a local model's family to Splash.
+        config.huggingFaceModel = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS"
+        var launch = derived
+        launch.leavesModelIdentityToSplash = true
+        XCTAssertNil(config.validationErrors(derived: launch)[.loraPath])
+    }
+
+    /// Splash 1.9.3 takes at most 3,000 requests in `--queue-size` and refuses a start with more.
+    func testTheRequestQueueTakesAtMost3000FromSplash193() {
+        func derived(_ version: String, help: [String: Int] = [:]) -> SplashDerivedState {
+            var state = SplashDerivedState()
+            state.build = SplashBuild(
+                identity: .splash(version: version), serveFlags: ["--model", "--port", "--host", "--queue-size"],
+                serveMaximums: help)
+            return state
+        }
+        var config = valid()
+        for number in ["1", "3000", "+3000", "2999"] {
+            config.queueSize = number
+            XCTAssertNil(config.validationErrors(derived: derived("1.9.3"))[.queueSize], number)
+        }
+        config.queueSize = "auto"
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.3"))[.queueSize])
+        config.queueSize = "3001"
+        XCTAssertEqual(config.validationErrors(derived: derived("1.9.3"))[.queueSize],
+                       "Use auto, or a whole number from 1 to 3000.")
+        XCTAssertNotNil(config.validationErrors(derived: derived("1.10.0"))[.queueSize])
+        XCTAssertNotNil(config.validationErrors(derived: derived("1.9.2-4-gabcdef0", help: ["--queue-size": 3000]))[.queueSize],
+                        "a build that states the limit")
+        // The earlier engines took any number above 0, and a build that is not known is left to Splash.
+        for old in ["1.9.2", "1.9.0", "1.9.2-4-gabcdef0"] {
+            XCTAssertNil(config.validationErrors(derived: derived(old))[.queueSize], old)
+        }
+        XCTAssertNil(config.validationErrors()[.queueSize])
+        config.queueSize = "x"
+        XCTAssertEqual(config.validationErrors(derived: derived("1.9.2"))[.queueSize], "Use auto, or a whole number greater than 0.")
+        config.queueSize = "0"
+        XCTAssertEqual(config.validationErrors(derived: derived("1.9.3"))[.queueSize], "Use auto, or a whole number from 1 to 3000.")
     }
 
     func testValuesSplashWouldReadAsOptionsOrRefuse() {
@@ -1531,7 +1666,7 @@ final class ConfigurationValidationTests: XCTestCase {
         XCTAssertTrue(
             config.validationErrors(derived: derived("1.9.2"))[.draftModel]?.contains("another quantization") == true,
             "components.py checks a draft's quantization as 1.9.1 does")
-        XCTAssertNil(config.validationErrors(derived: derived("1.9.3"))[.draftModel], "a release not read may take more")
+        XCTAssertNil(config.validationErrors(derived: derived("1.9.4"))[.draftModel], "a release not read may take more")
         XCTAssertNil(config.validationErrors(derived: derived("1.9.0"))[.draftModel], "an earlier engine decides")
         XCTAssertNil(config.validationErrors(derived: derived("source checkout"))[.draftModel], "a checkout is left to Splash")
         XCTAssertNil(config.validationErrors()[.draftModel], "an engine not inspected")
@@ -1597,7 +1732,7 @@ final class ConfigurationValidationTests: XCTestCase {
         try place(#"{"quantization_config": {"quant_method": "nvfp4", "bits": 4, "group_size": 16}}"#)
         XCTAssertTrue(error("1.9.1")?.contains("another quantization") == true)
         XCTAssertTrue(error("1.9.2")?.contains("another quantization") == true, "Splash 1.9.2 reads a draft as 1.9.1 does")
-        XCTAssertNil(error("1.9.3"), "a release not read may take more")
+        XCTAssertNil(error("1.9.4"), "a release not read may take more")
 
         // Without a pinned commit the start fetches the branch's latest, which
         // the cache may not hold; offline it starts from what the cache holds.
@@ -1723,7 +1858,7 @@ final class ConfigurationValidationTests: XCTestCase {
     /// Its files are real ones under `files`, which the assembly records.
     private func installAssembly(
         splashData: URL, files kept: URL, id: String, model: String, languageOnly: Bool = false,
-        draft: String, draftConfig: String, recordedDraft: String? = nil
+        draft: String, draftConfig: String, recordedDraft: String? = nil, family: String = "Qwen4-35B-A3B"
     ) throws {
         let modelsDir = splashData.appendingPathComponent("models")
         let link = try XCTUnwrap(SplashInstallation.selectionLink(
@@ -1752,7 +1887,7 @@ final class ConfigurationValidationTests: XCTestCase {
         let manifest: [String: Any] = [
             "version": 1,
             "model": model,
-            "family": "Qwen4-35B-A3B",
+            "family": family,
             "target_format": "gguf",
             "vision_format": "none",
             "metadata": String(repeating: "a", count: 64),
@@ -1767,6 +1902,36 @@ final class ConfigurationValidationTests: XCTestCase {
             at: URL(fileURLWithPath: link).deletingLastPathComponent(), withIntermediateDirectories: true
         )
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: assembly.path)
+    }
+
+    /// A base of Mistral 5 Nano that Splash sets up again needs its family's
+    /// draft, `tlwu/NemoChonk-Nano-95B-A7B-DFlash2`, in the Hub cache
+    /// (`families.py`), as every family's own.
+    func testARepairedMistral5NanoBaseNeedsItsFamilyDraft() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-mistral-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let splashData = root.appendingPathComponent("splash-data")
+        let cache = root.appendingPathComponent("hub")
+        let model = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS"
+        let draft = "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"
+        try installAssembly(
+            splashData: splashData, files: root.appendingPathComponent("files"), id: "base", model: model,
+            draft: "", draftConfig: "{}", recordedDraft: draft, family: "NemoChonk-Nano-95B-A7B")
+        let selection = SplashInstallation.Selection(
+            splashPath: "", dataDirectory: splashData.path, model: model, revision: "", languageOnly: false,
+            draftModel: "", draftRevision: "")
+        let link = try XCTUnwrap(selection.linkPath())
+        let base = SplashInstallation.ReusedBase.repairable(link, languageOnly: false, model: model)
+        XCTAssertEqual(
+            base.missingRepairDraft(for: selection, usesBase: true, records: .withTowerSources, in: cache.path), draft)
+        let snapshot = cache.appendingPathComponent(
+            "models--tlwu--NemoChonk-Nano-95B-A7B-DFlash2/snapshots/0123456789abcdef0123456789abcdef01234567")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: snapshot.appendingPathComponent("config.json"))
+        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        XCTAssertNil(
+            base.missingRepairDraft(for: selection, usesBase: true, records: .withTowerSources, in: cache.path),
+            "the recorded commit of the draft is cached")
     }
 
     /// A start with a LoRA adapter serves the full installation as installed,

@@ -31,6 +31,13 @@ enum ModelFamily {
         return isMuseGlimmerName(name)
     }
 
+    /// Whether `config` is set to serve a Mistral 5 Nano model (Splash 1.9.3's
+    /// family `NemoChonk-Nano-95B-A7B`).
+    static func isMistral5(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
+        guard let name = name(of: config, localIdentity: localIdentity) else { return false }
+        return isMistral5Name(name)
+    }
+
     /// Whether `config` is set to serve a Qwen4 model.
     static func isQwen4(_ config: ServerConfiguration.Config, localIdentity: String? = nil) -> Bool {
         guard let name = name(of: config, localIdentity: localIdentity) else { return false }
@@ -62,12 +69,26 @@ enum ModelFamily {
     /// Whether a GGUF model with `architecture` (from `general.architecture` in
     /// its GGUF header) requires a vision projector when not serving text only.
     /// Splash 1.7.8's Qwen families (`qwen35`, `qwen35moe`, `qwen4exp`) require
-    /// one; Flint has no vision tower and Inkling falls back to text.
+    /// one; Flint has no vision tower, and Inkling, Muse Glimmer and Mistral 5
+    /// Nano (`nemochonk`) fall back to text.
     static func ggufArchitectureRequiresVisionProjector(_ architecture: String) -> Bool {
         switch architecture {
         case "qwen35", "qwen35moe", "qwen4exp": return true
         default: return false
         }
+    }
+
+    /// The projector type the towers of the families that require one load
+    /// (`install/gguf.py:QWEN_PROJECTOR`). Another family's projector is no
+    /// projector of theirs.
+    static let qwenProjectorType = "qwen3vl_merger"
+
+    /// The GGUF architectures that alone name a family the app tells apart,
+    /// whatever the file is called.
+    private static let namingArchitectures: Set<String> = ["nemochonk"]
+
+    private static func namingArchitecture(ofGGUF path: String) -> String? {
+        SplashModel.ggufArchitecture(atPath: path).flatMap { namingArchitectures.contains($0) ? $0 : nil }
     }
 
     /// Fallback when a GGUF header cannot be read: whether a Hugging Face
@@ -85,8 +106,9 @@ enum ModelFamily {
     /// `--language-only` is off (`install/families.py` + `install/upstream.py`):
     /// - `required`: Qwen families (`vision=True, text_fallback=False`) require
     ///   both vision shards and an image processor configuration.
-    /// - `optional`: Flint (`vision=False`), Inkling and Muse Glimmer
-    ///   (`text_fallback=True`) serve text even when vision shards or processor files are absent.
+    /// - `optional`: Flint (`vision=False`), Inkling, Muse Glimmer and
+    ///   Mistral 5 Nano (`text_fallback=True`) serve text even when vision
+    ///   shards or processor files are absent.
     /// - `unknown`: neither `config.json` nor the repository name identifies a
     ///   known Splash family.
     enum MLXVisionRequirement: Equatable, Sendable {
@@ -112,7 +134,8 @@ enum ModelFamily {
                 case "qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text",
                      "qwen4_exp", "qwen4_exp_text", "qwen4_moe", "qwen4_moe_text":
                     return .required
-                case "flint", "inkling2_loop", "inkling2_loop_text", "muse_glimmer", "muse_glimmer_text":
+                case "flint", "inkling2_loop", "inkling2_loop_text", "muse_glimmer", "muse_glimmer_text",
+                     "mistral_large5", "mistral_large5_text":
                     return .optional
                 default:
                     break
@@ -129,6 +152,7 @@ enum ModelFamily {
         }
         if name.contains("inkling")
             || isMuseGlimmerName(name)
+            || isMistral5Name(name)
             || name.range(of: #"(?:^|[^a-z0-9])flint(?:$|[^a-z0-9])"#, options: .regularExpression) != nil {
             return .optional
         }
@@ -139,6 +163,16 @@ enum ModelFamily {
         name.contains("muse-glimmer") || name.contains("muse_glimmer") || name.contains("museglimmer")
     }
 
+    /// Mistral 5 Nano by the names it goes by: the family `NemoChonk-Nano-95B-A7B`
+    /// of its Hub repositories and GGUF files, the model type `mistral_large5`
+    /// and architecture `MistralLarge5ForConditionalGeneration` of a
+    /// checkpoint's `config.json`, and its release name.
+    private static func isMistral5Name(_ name: String) -> Bool {
+        name.contains("nemochonk")
+            || name.range(of: #"mistral[-_ ]?large[-_ ]?5"#, options: .regularExpression) != nil
+            || name.range(of: #"mistral[-_ ]?5[-_ ]?nano"#, options: .regularExpression) != nil
+    }
+
     private static func isQwen4Name(_ name: String) -> Bool {
         guard name.contains("qwen4") else { return false }
         // Qwen3.8-Flash-Next is built on the Qwen4Exp architecture, and an MLX
@@ -147,13 +181,15 @@ enum ModelFamily {
     }
 
     /// Whether `name` clearly identifies one of Splash's non-looping families
-    /// (Qwen3.x, Qwen4Exp / Flash-Next, Ornith, Inkling, Flint, Muse Glimmer, and
-    /// Ternary Bonsai, whose GGUFs are `qwen35` and so the Qwen3.8-27B family).
+    /// (Qwen3.x, Qwen4Exp / Flash-Next, Ornith, Inkling, Flint, Muse Glimmer,
+    /// Mistral 5 Nano, and Ternary Bonsai, whose GGUFs are `qwen35` and so the
+    /// Qwen3.8-27B family).
     private static func isKnownNonQwen4Name(_ name: String) -> Bool {
         name.contains("qwen3")
             || name.contains("inkling")
             || name.contains("bonsai")
             || isMuseGlimmerName(name)
+            || isMistral5Name(name)
             || name.range(of: #"qwen4[-_ ]?exp"#, options: .regularExpression) != nil
             || name.range(of: #"(?:^|[^a-z0-9])flint(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
             || name.range(of: #"(?:^|[^a-z0-9])ornith(?:$|[^a-z0-9])"#, options: .regularExpression) != nil
@@ -169,8 +205,10 @@ enum ModelFamily {
         }
     }
 
-    /// What a local model is, from what it holds and where it lives: the first
-    /// GGUF shard of a folder, the architecture in an MLX folder's
+    /// What a local model is, from what it holds and where it lives: the
+    /// architecture in the header of a GGUF, where that alone names the
+    /// family, else the name of the first GGUF shard of a folder, the
+    /// architecture in an MLX folder's
     /// `config.json`, the repository of a Hugging Face cache folder, else the
     /// name of the path. The shards of `UD-Q4_K_M` are in a folder named by
     /// their quantization, an MLX snapshot's by its hash, and a cache folder
@@ -183,14 +221,23 @@ enum ModelFamily {
         var isFolder: ObjCBool = false
         if manager.fileExists(atPath: expanded, isDirectory: &isFolder), isFolder.boolValue,
            let names = try? manager.contentsOfDirectory(atPath: expanded) {
+            // A projector, a draft, an MTP head and an importance matrix
+            // published beside a model are no part of its name.
             let shard = names.sorted().first { name in
                 let lowercased = name.lowercased()
-                return lowercased.hasSuffix(".gguf") && !lowercased.contains("mmproj") && !lowercased.hasPrefix("dflash")
+                return lowercased.hasSuffix(".gguf") && !lowercased.contains("mmproj")
+                    && !HubModelFiles.isCompanionName(name)
             }
-            if let shard { return key(localPath: shard) }
+            if let shard {
+                return namingArchitecture(ofGGUF: (expanded as NSString).appendingPathComponent(shard))
+                    ?? key(localPath: shard)
+            }
             if let configuration = manager.contents(atPath: (expanded as NSString).appendingPathComponent("config.json")),
                let json = try? JSONSerialization.jsonObject(with: configuration) as? [String: Any] {
-                var words = [json["model_type"] as? String].compactMap { $0 }
+                // A composite checkpoint may name its family in text_config
+                // alone, which is what Splash goes by.
+                let text = json["text_config"] as? [String: Any]
+                var words = [json["model_type"], text?["model_type"]].compactMap { $0 as? String }
                 words += (json["architectures"] as? [String]) ?? []
                 if !words.isEmpty { return words.joined(separator: " ").lowercased() }
             }
@@ -202,7 +249,7 @@ enum ModelFamily {
                 }
             }
         }
-        return key(localPath: trimmed)
+        return namingArchitecture(ofGGUF: expanded) ?? key(localPath: trimmed)
     }
 
     /// `unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M` -> `unsloth/qwen3.8-27b-gguf`.

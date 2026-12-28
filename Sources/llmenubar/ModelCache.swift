@@ -336,14 +336,18 @@ enum ModelCache {
     }
 
     /// Tensor name prefixes belonging to an MLX vision tower (Splash's
-    /// `kCheckpointPrefixes`, which added `visual.` in 1.8.1 and, in 1.9.0,
+    /// `kCheckpointPrefixes`, which added `visual.` in 1.8.1, in 1.9.0
     /// the adapter and the projection into the text model that Muse Glimmer's
-    /// checkpoints keep beside the tower; before, the installer's
+    /// checkpoints keep beside the tower, and in 1.9.3 the projector of
+    /// Mistral 5 Nano's, `multi_modal_projector.`; before, the installer's
     /// `upstream.VISION_TOWER` lacked them), omitted when serving
-    /// `--language-only`.
+    /// `--language-only`. An earlier engine refuses a checkpoint with the
+    /// last of them as no model it serves, so the longer list is the same
+    /// check for it.
     private static let visionTowerPrefixes = [
         "vision_tower.", "model.visual.", "model.vision_tower.", "visual.",
         "model.vision_adapter.", "model.vision_projection.", "vision_adapter.", "vision_projection.",
+        "multi_modal_projector.", "model.multi_modal_projector.",
     ]
 
     /// Whether an MLX snapshot supplies an image processor configuration
@@ -446,19 +450,24 @@ enum ModelCache {
     }
 
     /// Whether `root` holds a single unambiguous root GGUF vision projector
-    /// accepted by Splash 1.7.8 `upstream.select_vision` for Qwen families
-    /// (`BF16`, then `F32`, then `F16`, refusing two projectors of the same
-    /// highest-priority precision).
-    private static func holdsSelectableVisionProjector(in root: String, files names: [String]) -> Bool {
+    /// accepted by Splash `upstream.select_vision` for Qwen families: of the
+    /// `precisions` in order (`ModelFamily.projectors`: `BF16`, `F32`, `F16`
+    /// and, from Splash 1.9.3, `Q8_0`), the first that any projector has,
+    /// refusing two projectors of that precision. Only a projector of the Qwen
+    /// towers' type counts (`upstream.projector_fit`).
+    private static func holdsSelectableVisionProjector(
+        in root: String, files names: [String], precisions: [SplashModel.GGUFProjectorPrecision]
+    ) -> Bool {
         let projectors = HubModelFiles.rootProjectors(in: names)
         guard !projectors.isEmpty else { return false }
         var counts: [SplashModel.GGUFProjectorPrecision: Int] = [:]
         for name in projectors {
-            if let precision = SplashModel.ggufProjectorPrecision(atPath: "\(root)/\(name)") {
-                counts[precision, default: 0] += 1
+            if let projector = SplashModel.ggufProjector(atPath: "\(root)/\(name)"),
+               projector.type == ModelFamily.qwenProjectorType {
+                counts[projector.precision, default: 0] += 1
             }
         }
-        for precision in [SplashModel.GGUFProjectorPrecision.bf16, .f32, .f16] {
+        for precision in precisions {
             let count = counts[precision, default: 0]
             if count == 1 { return true }
             if count > 1 { return false }
@@ -472,7 +481,8 @@ enum ModelCache {
         model: String,
         variant: String?,
         languageOnly: Bool,
-        tableRule: SharedTableRule
+        tableRule: SharedTableRule,
+        projectors: [SplashModel.GGUFProjectorPrecision]
     ) -> Bool {
         let hubFiles = names.map { HubFile(name: $0, bytes: nil) }
         let weights = HubModelFiles.selectGGUF(in: hubFiles, variant: variant, tableRule: tableRule)
@@ -484,7 +494,7 @@ enum ModelCache {
         } else {
             needsProjector = ModelFamily.requiresVisionProjector(huggingFaceModel: model)
         }
-        return !needsProjector || holdsSelectableVisionProjector(in: root, files: names)
+        return !needsProjector || holdsSelectableVisionProjector(in: root, files: names, precisions: projectors)
     }
 
     /// Whether some eligible revision in the cache holds the Hugging Face model
@@ -498,6 +508,7 @@ enum ModelCache {
         installationLink: String? = nil,
         tableRule: SharedTableRule = .bf16First,
         records: AssemblyRecords = .withTowerSources,
+        projectors: [SplashModel.GGUFProjectorPrecision] = SplashBuild.newestProjectorPrecisions,
         in cache: String
     ) -> Bool {
         guard let parsed = HubModelFiles.parse(model) else { return false }
@@ -525,7 +536,8 @@ enum ModelCache {
                 model: model,
                 variant: parsed.variant,
                 languageOnly: languageOnly,
-                tableRule: tableRule
+                tableRule: tableRule,
+                projectors: projectors
             )
         }
     }

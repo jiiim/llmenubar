@@ -60,13 +60,13 @@ extension SettingsView {
                     text: $editor.draft.pleMemory,
                     field: .pleMemory,
                     prompt: "Auto",
-                    note: "RAM row cache of the PLE table of a Qwen3.8-Flash-Next or Qwen4-35B-A3B model, such as 2G. Use off to load the whole table."
+                    note: "RAM row cache of the PLE table of a Qwen3.8-Flash-Next or Qwen4-35B-A3B model, or of the token table of Mistral 5 Nano (Splash 1.9.3 and later), such as 2G. Use off to load the whole table."
                 )
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("PLE file cache", selection: $editor.draft.pleFileCache) {
                         ForEach(ServerConfiguration.PLEFileCache.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Text("Reads the rows of a streamed PLE table through the macOS file cache, so a row read before comes from memory instead of the SSD. Those pages are outside the memory limit and are dropped when memory is short. On does it while memory is normal. Auto does it for an MLX checkpoint on a Mac of 48 GB or more, and is Splash 1.8.1's default; Splash 1.8.0 defaults to off. The setting does nothing when PLE table memory is off. Needs Splash 1.8.0 or later; Auto needs 1.8.1.")
+                    Text("Reads the rows of a streamed PLE table, or of Mistral 5 Nano's token table, through the macOS file cache, so a row read before comes from memory instead of the SSD. Those pages are outside the memory limit and are dropped when memory is short. On does it while memory is normal. Auto does it for an MLX checkpoint on a Mac of 48 GB or more, and is Splash 1.8.1's default; Splash 1.8.0 defaults to off. The setting does nothing when PLE table memory is off. Needs Splash 1.8.0 or later; Auto needs 1.8.1.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let error = validationErrors[.pleFileCache] {

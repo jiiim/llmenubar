@@ -334,6 +334,8 @@ enum SplashInstallation {
                 repositories = ["incoai/Ornith-1.5-122B-DFlash2"]
             case "Muse-Glimmer-1.5-30B":
                 repositories = ["meta-models/Muse-Glimmer-1.5-30B-assistant"]
+            case "NemoChonk-Nano-95B-A7B":
+                repositories = ["tlwu/NemoChonk-Nano-95B-A7B-DFlash2"]
             case "Qwen3.8-27B", "Qwen3.6-35B-A3B", "Qwen3.8-Flash-Next", "Flint", "Inkling-2-Mini":
                 repositories = ["incoai/\(family)-DFlash2"]
             default:

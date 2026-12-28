@@ -74,8 +74,11 @@ enum HubModelFiles {
     /// head (`mtp-*.gguf`), a DFlash draft (`dflash-*.gguf`, from Splash
     /// 1.9.0) or an importance matrix (`imatrix*.gguf`, `*-imatrix.gguf`,
     /// `*.imatrix.gguf`).
-    private static func isCompanion(_ file: HubFile) -> Bool {
-        let stem = ((file.name as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+    private static func isCompanion(_ file: HubFile) -> Bool { isCompanionName(file.name) }
+
+    /// Whether a GGUF file name is a companion (`upstream.companion_named`).
+    static func isCompanionName(_ name: String) -> Bool {
+        let stem = ((name as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
         return stem.hasPrefix("mtp-") || stem.hasPrefix("dflash-") || stem.hasPrefix("imatrix")
             || stem.hasSuffix(".imatrix") || stem.hasSuffix("-imatrix")
     }
@@ -687,6 +690,8 @@ struct ModelStorageCheck: Hashable {
     var tableRule: SharedTableRule = .bf16First
     /// What the selected engine's file records hold.
     var records: AssemblyRecords = .withTowerSources
+    /// The weights of a GGUF vision projector the selected engine takes.
+    var projectors: [SplashModel.GGUFProjectorPrecision] = SplashBuild.newestProjectorPrecisions
 }
 
 struct ModelStorageResult {

@@ -40,8 +40,8 @@ struct SplashEndpoints: Equatable, Sendable {
 
 /// The context window the Qwen families are built with, in tokens: 256K,
 /// where K is 1024. Splash serves up to it without YaRN. Inkling-2-Mini has
-/// a window of its own, `inklingTokens`, and so have Qwen4, `qwen4Tokens`, and
-/// Muse Glimmer, `museGlimmerTokens`.
+/// a window of its own, `inklingTokens`, and so have Qwen4, `qwen4Tokens`,
+/// Muse Glimmer, `museGlimmerTokens`, and Mistral 5 Nano, `mistral5Tokens`.
 enum NativeContextWindow {
     static let tokens = 262_144
     /// Inkling-2-Mini's native window, 1024K, and the most Splash serves of
@@ -56,6 +56,9 @@ enum NativeContextWindow {
     /// Muse Glimmer's native window, 1024K. Its full layers have no RoPE to
     /// stretch, so there is no YaRN past it.
     static let museGlimmerTokens = 1_048_576
+    /// Mistral 5 Nano's native window, 1024K, which Splash 1.9.3 serves whole.
+    /// Its layers rotate nothing by position, so there is no YaRN past it.
+    static let mistral5Tokens = 1_048_576
 
     /// `262,144 tokens (256K)`, with commas in every locale.
     static var description: String { description(of: tokens) }
@@ -85,6 +88,9 @@ enum NativeContextWindow {
         }
         if ModelFamily.isMuseGlimmer(config, localIdentity: derived.localModelIdentity) {
             return "\(units) The native window is \(description(of: museGlimmerTokens)). Auto serves as much as memory holds."
+        }
+        if ModelFamily.isMistral5(config, localIdentity: derived.localModelIdentity) {
+            return "\(units) The native window is \(description(of: mistral5Tokens)). Auto serves as much as memory holds."
         }
         if ModelFamily.isQwen4(config, localIdentity: derived.localModelIdentity) {
             return "\(units) The native window is \(description(of: qwen4Tokens)). Auto serves as much as memory holds."

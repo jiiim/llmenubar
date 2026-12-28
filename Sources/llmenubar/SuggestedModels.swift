@@ -8,15 +8,21 @@ import SwiftUI
 struct SuggestedQuant: Equatable, Identifiable, Sendable {
     let variant: String
     /// What the quant holds in memory, in GiB: its GGUF files on Hugging Face,
-    /// less the PLE table that Splash reads from the SSD. Only Qwen4 and Flash
-    /// Next have the table, and its size differs by quant, from 10.7 to 20.3
-    /// GiB in Qwen4's. Routed experts are counted, though Splash can read
-    /// those from the SSD too where memory is short.
+    /// less the table that Splash reads from the SSD: the PLE table of Qwen4
+    /// and Flash Next, whose size differs by quant, from 10.1 to 20.3 GiB in
+    /// Qwen4's, and the token table of Mistral 5 Nano. Routed experts are
+    /// counted, though Splash can read those from the SSD too where memory is
+    /// short.
     let heldGiB: Double
+    /// The whole model ID, where the quant is not a variant of its model's
+    /// repository: a GGUF of another repository, or an MLX checkpoint, which
+    /// `--model` takes without a variant. Nil for a variant of the repository.
+    let model: String?
 
-    init(_ variant: String, _ heldGiB: Double) {
+    init(_ variant: String, _ heldGiB: Double, model: String? = nil) {
         self.variant = variant
         self.heldGiB = heldGiB
+        self.model = model
     }
 
     var id: String { variant }
@@ -68,9 +74,10 @@ struct SuggestedQuant: Equatable, Identifiable, Sendable {
 /// Models offered by name on the setup window and the Model pane, each with
 /// every quantization its repository has.
 ///
-/// The list is short on purpose: the Qwen, Inkling and Muse Glimmer models
-/// Splash serves best, as Unsloth's GGUFs, and Prism ML's ternary Bonsai models. Anything
-/// else is typed in.
+/// The list is short on purpose: the Qwen, Inkling, Muse Glimmer and
+/// Mistral 5 Nano models Splash serves best, as Unsloth's GGUFs (and the
+/// files Splash 1.9.3 suggests of Mistral 5 Nano), and Prism ML's ternary
+/// Bonsai models. Anything else is typed in.
 struct SuggestedModel: Equatable, Identifiable, Sendable {
     let name: String
     let repository: String
@@ -90,27 +97,31 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
         return low == high ? "\(name) (\(low) GB)" : "\(name) (\(low)–\(high) GB)"
     }
 
-    /// What `--model` takes: `owner/repo:VARIANT`.
-    func modelID(_ quant: SuggestedQuant) -> String { "\(repository):\(quant.variant)" }
+    /// What `--model` takes: `owner/repo:VARIANT`, or the quant's own ID.
+    func modelID(_ quant: SuggestedQuant) -> String { quant.model ?? "\(repository):\(quant.variant)" }
 
     static let flashNext = "Qwen3.8 Flash Next"
     static let dense27B = "Qwen3.8 27B"
     static let qwen4 = "Qwen4-35B-A3B"
     static let inklingMini = "Inkling-2-Mini"
     static let museGlimmer = "Muse-Glimmer-1.5-30B"
+    static let mistral5Nano = "Mistral-5-Nano"
     static let bonsai25 = "Ternary Bonsai 2.5 27B"
     static let bonsai2 = "Ternary Bonsai 2 27B"
     /// Splash 1.7.2 added Inkling-2-Mini.
     static let inklingRelease = SplashVersion(1, 7, 2)
     /// Splash 1.9.0 added Muse Glimmer 1.5.
     static let museGlimmerRelease = SplashVersion(1, 9, 0)
+    /// Splash 1.9.3 added Mistral 5 Nano.
+    static let mistral5NanoRelease = SplashVersion(1, 9, 3)
     /// Splash 1.7.6 added Qwen4-35B-A3B.
     static let qwen4Release = SplashVersion(1, 7, 6)
     /// Splash 1.7.5 added Ternary Bonsai 2.5.
     static let bonsai25Release = SplashVersion(1, 7, 5)
 
     // Largest model first. Every quantized GGUF of each repository, read from
-    // Hugging Face on 2026-12-07 (Muse Glimmer's on 2026-12-19). Splash before 1.8.1 refuses a GGUF that is
+    // Hugging Face on 2026-12-07 (Muse Glimmer's on 2026-12-19; Qwen4's,
+    // re-uploaded, and Mistral 5 Nano's on 2026-12-28). Splash before 1.8.1 refuses a GGUF that is
     // mostly unquantized, so BF16 is left out, and of Bonsai's packings it
     // serves PQ2_0 alone.
     static let all: [SuggestedModel] = [
@@ -120,15 +131,28 @@ struct SuggestedModel: Equatable, Identifiable, Sendable {
             .init("UD-IQ3_XXS", 51.06), .init("UD-Q2_K_XL", 47.29), .init("UD-IQ2_XS", 43.80),
             .init("UD-Q2_0", 38.88), .init("UD-IQ1_M", 36.51), .init("UD-IQ1_S", 35.00),
         ]),
+        // Every GGUF of Unsloth's repository, and the two files of other
+        // repositories that Splash 1.9.3 suggests: ISTA-DASLab's IQ3_XXS and
+        // mlx-community's oQ4e, whose figure is its safetensors less the token
+        // table. A Mac that holds only some of the experts streams the rest,
+        // which Splash does for this model from 24 GB; the labels, as for
+        // every model, are for the Mac that holds the quant whole.
+        .init(name: mistral5Nano, repository: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", minimumSplash: mistral5NanoRelease, quants: [
+            .init("oQ4e-mtp (MLX)", 53.63, model: "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"),
+            .init("UD-Q8_K_XL", 52.54), .init("UD-Q4_K_XL", 48.92), .init("UD-Q3_K_XL", 45.86),
+            .init("UD-IQ3_XXS", 38.04), .init("UD-Q2_K_XL", 35.18),
+            .init("IQ3_XXS (ISTA-DASLab)", 32.97, model: "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS"),
+            .init("UD-IQ2_XXS", 24.50),
+        ]),
         .init(name: qwen4, repository: "unsloth/Qwen4-35B-A3B-GGUF", minimumSplash: qwen4Release, quants: [
-            .init("UD-Q8_K_XL", 37.75), .init("Q8_0", 35.61), .init("UD-Q6_K_XL", 28.36),
+            .init("UD-Q8_K_XL", 38.79), .init("Q8_0", 35.61), .init("UD-Q6_K_XL", 28.36),
             .init("UD-Q6_K", 27.18), .init("UD-Q5_K_XL", 25.93), .init("UD-Q5_K_M", 25.16),
-            .init("UD-Q5_K_S", 24.12), .init("UD-Q4_K_XL", 23.02), .init("UD-Q4_K_M", 22.04),
+            .init("UD-Q5_K_S", 24.12), .init("UD-Q4_K_XL", 23.37), .init("UD-Q4_K_M", 22.04),
             .init("UD-Q4_K_S", 21.10), .init("UD-IQ4_NL", 20.10), .init("UD-IQ4_XS", 19.11),
-            .init("UD-Q3_K_XL", 18.03), .init("UD-IQ3_S", 17.03), .init("UD-IQ3_XXS", 16.03),
+            .init("UD-Q3_K_XL", 18.03), .init("UD-IQ3_S", 17.10), .init("UD-IQ3_XXS", 16.11),
             .init("UD-Q2_K_XL", 15.05), .init("UD-IQ2_M", 14.06), .init("UD-IQ2_S", 13.06),
-            .init("UD-IQ2_XS", 12.06), .init("UD-IQ2_XXS", 11.06), .init("UD-IQ1_M", 10.08),
-            .init("UD-IQ1_S", 9.08),
+            .init("UD-IQ2_XS", 12.11), .init("UD-IQ2_XXS", 11.55), .init("UD-IQ1_M", 10.68),
+            .init("UD-IQ1_S", 9.66),
         ]),
         .init(name: dense27B, repository: "unsloth/Qwen3.8-27B-GGUF", quants: [
             .init("UD-Q8_K_XL", 29.30), .init("Q8_0", 27.05), .init("UD-Q8_K_L", 26.12),

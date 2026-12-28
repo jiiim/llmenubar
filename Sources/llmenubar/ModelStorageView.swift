@@ -178,7 +178,8 @@ extension ModelStorageReport {
         installedSelection: SplashInstallation.Selection?,
         installedBases: [SplashInstallation.Base] = [],
         tableRule: SharedTableRule = .bf16First,
-        records: AssemblyRecords = .withTowerSources
+        records: AssemblyRecords = .withTowerSources,
+        projectors: [SplashModel.GGUFProjectorPrecision] = SplashBuild.newestProjectorPrecisions
     ) -> ModelStorageReport {
         guard offlineChecksMatch else {
             return ModelStorageReport(location: location, freeBytes: nil, outcome: .unknown)
@@ -219,6 +220,7 @@ extension ModelStorageReport {
                     installationLink: cacheLink,
                     tableRule: tableRule,
                     records: records,
+                    projectors: projectors,
                     in: location.path
                 )
                 && base.missingRepairDraft(
@@ -249,6 +251,8 @@ struct ModelDownloadStatusView: View {
     var tableRule: SharedTableRule = .bf16First
     /// What the selected engine's file records hold.
     var records: AssemblyRecords = .withTowerSources
+    /// The weights of a GGUF vision projector the selected engine takes.
+    var projectors: [SplashModel.GGUFProjectorPrecision] = SplashBuild.newestProjectorPrecisions
 
     @State private var result: ModelStorageResult?
 
@@ -265,7 +269,8 @@ struct ModelDownloadStatusView: View {
                 : (subject == .model ? installedSelection : nil),
             installedBases: offline && checkOffline ? installedBases : [],
             tableRule: tableRule,
-            records: records
+            records: records,
+            projectors: projectors
         )
     }
 
@@ -303,6 +308,7 @@ struct ModelDownloadStatusView: View {
                 let installedBases = check.installedBases
                 let tableRule = check.tableRule
                 let records = check.records
+                let projectors = check.projectors
                 let location = check.location
                 report = await Task.detached(priority: .utility) {
                     ModelStorageReport.assessOffline(
@@ -315,7 +321,8 @@ struct ModelDownloadStatusView: View {
                         installedSelection: installedSelection,
                         installedBases: installedBases,
                         tableRule: tableRule,
-                        records: records
+                        records: records,
+                        projectors: projectors
                     )
                 }.value
             } else {

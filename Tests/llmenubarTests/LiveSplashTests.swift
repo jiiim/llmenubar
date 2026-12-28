@@ -713,6 +713,52 @@ final class LiveSplashTests: XCTestCase {
         }
     }
 
+    /// Splash 1.9.3's limit of `--queue-size`: the app passes exactly the
+    /// numbers Splash's parser takes, by the limit the engine's help states.
+    /// An engine whose help states none is skipped.
+    ///
+    ///     LLMENUBAR_LIVE_SPLASH=/path/to/splash swift test \
+    ///         --filter LiveSplashTests/testTheOptionsOfSplash193AreTakenAsTheAppSendsThem
+    func testTheOptionsOfSplash193AreTakenAsTheAppSendsThem() throws {
+        guard let splash = ProcessInfo.processInfo.environment["LLMENUBAR_LIVE_SPLASH"]
+        else { throw XCTSkip("set LLMENUBAR_LIVE_SPLASH to run against a real Splash") }
+        guard case .success(let launcher) = SplashLauncher.resolve(path: splash) else {
+            return XCTFail("not a Splash: \(splash)")
+        }
+        var base = ServerConfiguration.Config()
+        base.splashPath = splash
+        base.huggingFaceModel = "owner/NemoChonk-does-not-exist:Q4"
+        base.offline = true
+        base.port = 8_796
+        let derived = SplashDerivedState.compute(for: base)
+        guard derived.build.serveMaximums["--queue-size"] != nil else {
+            throw XCTSkip("this Splash states no limit of --queue-size")
+        }
+        XCTAssertEqual(derived.build.queueSizeMaximum, SplashBuild.queueSizeLimit, "the help's limit")
+
+        /// Splash's parser refuses a value with `error: argument`; one it takes
+        /// gets on to the model, which does not exist.
+        func parserRefuses(_ config: ServerConfiguration.Config) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: launcher.executable)
+            process.arguments = launcher.leadingArguments + SplashCommand.arguments(configuration: config)
+            process.environment = SplashCommand.launchEnvironment(configuration: config, launcher: launcher)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return output.contains("error: argument")
+        }
+        for size in ["1", "2999", "3000", "+3000", "3001", "4096", "100000", "auto", "0", "-1"] {
+            var config = base
+            config.queueSize = size
+            let appRefuses = config.validationErrors(derived: derived)[.queueSize] != nil
+            XCTAssertEqual(appRefuses, try parserRefuses(config), "queue size \(size)")
+        }
+    }
+
     /// Splash 1.9.1's values for `--expert-file-cache` and `--kv-format`: the
     /// app passes exactly the values Splash's parser takes, and flags the 4-bit
     /// formats only where the engine's help does not list them. An engine
@@ -1182,6 +1228,27 @@ final class LiveSplashTests: XCTestCase {
             ("gguf.py", "52a437370ae0b1152ffc659bcf6b4af0a9bc762f2ce0027486be63b602c5e2bd"),
             ("families.py", "da1ffd340377b52fb9c4f0554dd1ebe213a0be9cc6a1c9929bd352bc767d8b65"),
         ]),
+        // 1.9.3 changed all six. Read against 1.9.3's code (not a diff of the
+        // two releases), the app's copies of `assembly._well_formed` (which also
+        // takes `reasoning` with the `off` of the model's efforts, as 1.9.2's
+        // record lacks, and a record without it is written again at the first
+        // start), `_cached_commits`, `snapshot_of`, `pin_owners`,
+        // `companion_named` and `selection_link` agree with it. What changes
+        // the checks: the ninth family, Mistral 5 Nano (`NemoChonk-Nano-95B-A7B`,
+        // GGUF architecture `nemochonk`, `text_fallback`, so no projector is
+        // required and a text start is allowed), whose tower's tensors have
+        // the prefixes `multi_modal_projector.` and `model.multi_modal_projector.`
+        // beside the others (`kCheckpointPrefixes`), and `select_vision`
+        // taking a Q8_0 projector last for the Qwen families. The installed
+        // files and a checkout of the release have these hashes.
+        (SplashVersion(1, 9, 3), [
+            ("hub.py", "f50a9f733ec3c6b60f449599bbfeca9efc35a32f980229daf87c7ac5718597a4"),
+            ("upstream.py", "44fad3d3e6bc81bd4dc2aec73e61f7ce994d12c5adfb5fd39d9d804c8f6cf081"),
+            ("assembly.py", "be0bc3be257a201f0f023168c2c3309604bcbb993c80704fa7393a8f7724dd63"),
+            ("models.py", "91858f6de1ca05d6a08abc67a11cd81adbc29f812630c4fe82eb20b0bf4076b7"),
+            ("gguf.py", "c0ba1147a2958474c026f05062859ce7419c5c8d4aa1ce4a2804167212b0b05b"),
+            ("families.py", "90a32819c8b87941827986e67ad51effc100b68116394deffb2cd7941f9d3173"),
+        ]),
     ]
 
     /// The files of the newest recorded release not after `version`: a build
@@ -1279,9 +1346,9 @@ final class LiveSplashTests: XCTestCase {
             XCTAssertTrue(mismatches[0].contains("re-read before adding this release to `offlineChecksVerified`"))
         }
         let newest = Self.verifiedSplashFingerprints.map(\.release).max()
-        XCTAssertEqual(newest, SplashVersion(1, 9, 2), "the newest recorded release is the newest verified one")
+        XCTAssertEqual(newest, SplashVersion(1, 9, 3), "the newest recorded release is the newest verified one")
         XCTAssertEqual(
-            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 3)).count,
+            Self.fingerprintMismatches(in: dir, for: SplashVersion(1, 9, 4)).count,
             Self.verifiedSplashFingerprints.last?.files.count,
             "a later release is held to the newest recorded files"
         )

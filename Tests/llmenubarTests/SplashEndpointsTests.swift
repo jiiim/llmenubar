@@ -68,6 +68,27 @@ final class SplashEndpointsTests: XCTestCase {
         XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576 tokens (1024K)"))
     }
 
+    func testTheContextNoteNamesTheMillionTokenWindowOfMistral5Nano() {
+        var config = ServerConfiguration.Config()
+        config.huggingFaceModel = "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS"
+        let note = NativeContextWindow.note(for: config)
+        XCTAssertTrue(note.contains("1,048,576 tokens (1024K)"), note)
+        XCTAssertTrue(note.contains("Auto serves as much as memory holds"), note)
+        XCTAssertFalse(note.contains("262,144"), note)
+        XCTAssertFalse(note.contains("YaRN"), note)
+        XCTAssertFalse(note.contains("1,010,000"), note)
+
+        config.huggingFaceModel = "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"
+        XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576 tokens (1024K)"))
+        config.modelSource = .local
+        config.modelPath = "/models/NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf"
+        XCTAssertTrue(NativeContextWindow.note(for: config).contains("1,048,576 tokens (1024K)"))
+        var derived = SplashDerivedState()
+        derived.localModelIdentity = "mistral_large5 mistrallarge5forconditionalgeneration"
+        config.modelPath = "/models/abc123"
+        XCTAssertTrue(NativeContextWindow.note(for: config, derived: derived).contains("1,048,576 tokens (1024K)"))
+    }
+
     func testTheContextNoteNamesTheMillionTokenWindowOfQwen4() {
         var config = ServerConfiguration.Config()
         config.huggingFaceModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M"
@@ -160,6 +181,11 @@ final class SplashEndpointsTests: XCTestCase {
             NativeContextWindow.museGlimmerTokens,
             SplashOptionValues.maximumContextTokens,
             "Muse Glimmer's native window matches the 1024K CLI ceiling"
+        )
+        XCTAssertEqual(
+            NativeContextWindow.mistral5Tokens,
+            SplashOptionValues.maximumContextTokens,
+            "Mistral 5 Nano's native window matches the 1024K CLI ceiling"
         )
         XCTAssertEqual(
             NativeContextWindow.inklingServedTokens,

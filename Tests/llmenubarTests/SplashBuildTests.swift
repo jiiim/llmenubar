@@ -342,8 +342,88 @@ final class SplashBuildTests: XCTestCase {
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.0"), serveFlags: []).offlineChecksMatch)
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.1"), serveFlags: []).offlineChecksMatch)
         XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: []).offlineChecksMatch)
-        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.3"), serveFlags: []).offlineChecksMatch, "a release not read")
+        XCTAssertTrue(SplashBuild(identity: .splash(version: "1.9.3"), serveFlags: []).offlineChecksMatch)
+        XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.4"), serveFlags: []).offlineChecksMatch, "a release not read")
         XCTAssertFalse(SplashBuild(identity: .splash(version: "1.9.2-3-gabcdef0"), serveFlags: []).offlineChecksMatch)
+    }
+
+    /// The help of Splash 1.9.3 states what `--queue-size` takes at most.
+    func testTheRequestQueueTakesAtMost3000FromSplash193() {
+        let help = """
+        usage: splash serve [--queue-size REQUESTS]
+
+          --max-request-size SIZE
+                                maximum HTTP request body size, e.g. 128M (default:
+                                128M); shared input budget is max(512M, twice this
+                                limit)
+          --queue-size REQUESTS
+                                requests admitted at once, running or waiting, at
+                                least --max-concurrent-requests and at most 3000;
+                                more get 503 (default: auto, twice --max-concurrent-
+                                requests and at least 32)
+          --max-concurrent-requests REQUESTS
+                                requests the engine runs at once, 1 to 64; at most 9
+        """
+        XCTAssertEqual(SplashBuild.parseServeMaximums(fromHelp: help), ["--queue-size": 3000])
+        XCTAssertEqual(SplashBuild.parseServeMaximums(fromHelp: "usage: splash serve [--queue-size N]"), [:])
+        XCTAssertEqual(SplashBuild.parseServeMaximums(fromHelp: ""), [:])
+        func build(_ version: String, maximums: [String: Int] = [:]) -> SplashBuild {
+            SplashBuild(identity: .splash(version: version), serveFlags: ["--queue-size"], serveMaximums: maximums)
+        }
+        XCTAssertNil(build("1.9.2").queueSizeMaximum, "the old engines took any number")
+        XCTAssertNil(build("1.9.2-5-gabcdef0").queueSizeMaximum, "a build before the release")
+        XCTAssertNil(build("1.6.1").queueSizeMaximum)
+        XCTAssertEqual(build("1.9.3").queueSizeMaximum, 3000)
+        XCTAssertEqual(build("1.10.0").queueSizeMaximum, 3000)
+        XCTAssertNil(build("source checkout").queueSizeMaximum, "a release not known is left to Splash")
+        XCTAssertNil(SplashBuild.unknown.queueSizeMaximum)
+        XCTAssertEqual(
+            build("1.9.2-5-gabcdef0", maximums: ["--queue-size": 3000]).queueSizeMaximum, 3000,
+            "a build between releases that states the limit has it"
+        )
+        XCTAssertEqual(build("1.9.3", maximums: ["--queue-size": 4000]).queueSizeMaximum, 4000, "the help decides")
+    }
+
+    func testInspectingASplashReadsTheQueueLimitOfItsHelp() throws {
+        let path = try makeExecutable("""
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then echo "Splash 1.9.3"; exit 0; fi
+        if [ "$1" = "serve" ] && [ "$2" = "--help" ]; then
+            echo "  --queue-size REQUESTS"
+            echo "                        requests admitted at once, at least --max-concurrent-requests"
+            echo "                        and at most 3000; more get 503"
+            exit 0
+        fi
+        exit 2
+        """)
+        XCTAssertEqual(SplashBuild.inspecting(path: path).serveMaximums, ["--queue-size": 3000])
+    }
+
+    /// From 1.9.3 a Qwen model takes a GGUF vision projector of Q8_0 weights
+    /// where its repository has none of BF16, F32 or F16.
+    func testQwenTakesAQ8ProjectorFromSplash193() {
+        func precisions(_ version: String?) -> [SplashModel.GGUFProjectorPrecision] {
+            (version.map { SplashBuild(identity: .splash(version: $0), serveFlags: []) } ?? .unknown).projectorPrecisions
+        }
+        for version in ["1.6.1", "1.7.8", "1.9.2", "1.9.2-5-gabcdef0"] {
+            XCTAssertEqual(precisions(version), [.bf16, .f32, .f16], version)
+        }
+        for version in ["1.9.3", "1.10.0", "source checkout", nil] {
+            XCTAssertEqual(precisions(version), [.bf16, .f32, .f16, .q8_0], version ?? "an engine not inspected")
+        }
+    }
+
+    /// Splash 1.9.3 encrypts the SSD cache, the persistent one included.
+    func testTheSSDCacheIsEncryptedFromSplash193() {
+        func encrypts(_ version: String) -> Bool {
+            SplashBuild(identity: .splash(version: version), serveFlags: []).encryptsCache
+        }
+        XCTAssertFalse(encrypts("1.9.2"))
+        XCTAssertFalse(encrypts("1.9.2-9-gabcdef0"))
+        XCTAssertTrue(encrypts("1.9.3"))
+        XCTAssertTrue(encrypts("1.10.0"))
+        XCTAssertFalse(encrypts("source checkout"), "a release not known keeps the warning")
+        XCTAssertFalse(SplashBuild.unknown.encryptsCache)
     }
 
     /// Splash 1.9.2 makes `--activations auto` the default of Qwen4-35B-A3B

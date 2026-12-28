@@ -6,35 +6,6 @@ import XCTest
 @testable import llmenubar
 
 final class RefactorStorageTests: XCTestCase {
-    private func makeBF16ProjectorHeader() -> Data {
-        var data = Data("GGUF".utf8)
-        func appendUInt32(_ value: UInt32) {
-            var le = value.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        func appendUInt64(_ value: UInt64) {
-            var le = value.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        func appendString(_ text: String) {
-            let bytes = Data(text.utf8)
-            appendUInt64(UInt64(bytes.count))
-            data.append(bytes)
-        }
-        appendUInt32(3) // version 3
-        appendUInt64(1) // tensor count
-        appendUInt64(1) // metadata kv count
-        appendString("general.architecture")
-        appendUInt32(8) // string
-        appendString("clip")
-        appendString("v.weight")
-        appendUInt32(1)  // n_dims
-        appendUInt64(16) // dim[0]
-        appendUInt32(30) // BF16
-        appendUInt64(0)  // offset
-        return data
-    }
-
     func testOldModelResultIsHiddenWhileReplacementIsPending() {
         let location = ModelCache.Location(path: "/tmp/cache", source: .llmenubar)
         let old = ModelStorageCheck(model: "owner/a", languageOnly: false, location: location, revision: "main")
@@ -175,7 +146,7 @@ final class RefactorStorageTests: XCTestCase {
         XCTAssertEqual(Set(SplashDerivedState.offlineIssues(for: config, build: readBuild).keys), [.huggingFaceModel])
 
         // Adding a valid root BF16 mmproj satisfies target via its per-installation pin.
-        try place("unsloth/Qwen4-35B-A3B-GGUF", commit: targetCommit, file: "mmproj-BF16.gguf", data: makeBF16ProjectorHeader())
+        try place("unsloth/Qwen4-35B-A3B-GGUF", commit: targetCommit, file: "mmproj-BF16.gguf", data: ggufV3Header(architecture: "clip", tensorTypes: [30]))
         XCTAssertTrue(SplashDerivedState.offlineIssues(for: config, build: readBuild).isEmpty)
         let location = ModelCache.Location(path: cache.path, source: .llmenubar)
         XCTAssertEqual(

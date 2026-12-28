@@ -59,6 +59,10 @@ struct SplashBuild: Equatable, Sendable {
     /// after `--max-concurrent-requests`. An option whose help states none has
     /// no entry.
     var serveRanges: [String: ClosedRange<Int>] = [:]
+    /// The most the help states a count may be, "at most 3000" after
+    /// `--queue-size` (`serveMaximumOptions`). An option whose help states
+    /// none has no entry.
+    var serveMaximums: [String: Int] = [:]
 
     static let unknown = SplashBuild(identity: .unknown, serveFlags: [])
 
@@ -109,7 +113,7 @@ struct SplashBuild: Equatable, Sendable {
     /// The Splash releases whose offline rules and installed-model layout the
     /// offline checks were read from. A later release may have changed either,
     /// so for any other build those checks stay silent and Splash decides.
-    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2", "1.9.0", "1.9.1", "1.9.2"]
+    static let offlineChecksVerified: Set<String> = ["1.7.8", "1.8.0", "1.8.1", "1.8.2", "1.9.0", "1.9.1", "1.9.2", "1.9.3"]
 
     /// Whether the offline checks (what is downloaded, and so what Apply
     /// refuses while working offline) match this build. False for a build
@@ -181,8 +185,19 @@ struct SplashBuild: Equatable, Sendable {
         return version == nil || isAtLeast(Self.q4KVRelease)
     }
 
+    /// The release whose SSD cache is encrypted, the persistent one included,
+    /// and whose first model start deletes the unencrypted caches of earlier
+    /// releases from the default cache folder and the one `--cache-dir` names.
+    static let cacheEncryptedRelease = SplashVersion(1, 9, 3)
+
+    /// Whether the SSD cache is encrypted. An engine whose release is not
+    /// known is not given the benefit of the doubt: Settings keeps the
+    /// warning that its cache holds prompt text as it is.
+    var encryptsCache: Bool { isAtLeast(Self.cacheEncryptedRelease) }
+
     /// The release whose persistent cache also keeps the tokens of recent
-    /// replies (`splash-replies`), unencrypted like the rest of the cache.
+    /// replies (`splash-replies`), unencrypted like the rest of the cache
+    /// until 1.9.3.
     static let repliesKeptRelease = SplashVersion(1, 9, 2)
 
     /// Whether the persistent cache keeps recent replies. An engine whose
@@ -273,6 +288,43 @@ struct SplashBuild: Equatable, Sendable {
     /// refuses.
     var supportsQueueSizeAuto: Bool {
         version == nil || isAtLeast(Self.queueSizeAutoRelease)
+    }
+
+    /// The release that lowered the most requests `--queue-size` takes to
+    /// 3000 (and refuses a start with more), for an engine whose help states
+    /// no limit. Before it the option took any number above 0.
+    static let queueSizeLimitedRelease = SplashVersion(1, 9, 3)
+
+    /// The most `--queue-size` takes, or nil where the engine states none.
+    /// The limit the help states ("at most 3000") decides, whatever the
+    /// release number says; else the release number does, and an engine
+    /// whose release is not known is given the benefit of the doubt; the
+    /// launch reports a value it refuses.
+    var queueSizeMaximum: Int? {
+        if let limit = serveMaximums["--queue-size"] { return limit }
+        if version != nil, isAtLeast(Self.queueSizeLimitedRelease) { return Self.queueSizeLimit }
+        return nil
+    }
+
+    /// The most requests Splash 1.9.3 admits at once.
+    static let queueSizeLimit = 3_000
+
+    /// The release whose GGUF vision projector of Q8_0 weights loads for the
+    /// Qwen families (`ModelFamily.projectors` has `Q8_0` last), where the
+    /// repository has none of BF16, F32 or F16. Earlier, such a repository
+    /// served only with `--language-only`.
+    static let q8ProjectorRelease = SplashVersion(1, 9, 3)
+
+    /// The weights of a GGUF vision projector the Qwen families take, the
+    /// preferred first, of the newest release.
+    static let newestProjectorPrecisions: [SplashModel.GGUFProjectorPrecision] = [.bf16, .f32, .f16, .q8_0]
+
+    /// The weights of a GGUF vision projector this engine takes of a Qwen
+    /// model, the preferred first. A build whose release is not known follows
+    /// the newest release, as `sharedTableRule` does.
+    var projectorPrecisions: [SplashModel.GGUFProjectorPrecision] {
+        if version != nil, !isAtLeast(Self.q8ProjectorRelease) { return [.bf16, .f32, .f16] }
+        return Self.newestProjectorPrecisions
     }
 
     // MARK: Parsing
@@ -377,6 +429,41 @@ struct SplashBuild: Equatable, Sendable {
         return ranges
     }
 
+    /// The options whose help states the most they take as "at most N".
+    static let serveMaximumOptions = ["--queue-size"]
+
+    private static let maximumPattern = try! NSRegularExpression(pattern: "(?<![0-9,])at most ([0-9]+)(?![0-9,])")
+
+    /// The first "at most N" in the help of each option of
+    /// `serveMaximumOptions`, found as `parseServeRanges` finds its ranges.
+    static func parseServeMaximums(fromHelp help: String) -> [String: Int] {
+        var maximums: [String: Int] = [:]
+        var current: String?
+        var text = ""
+        func finish() {
+            defer { current = nil; text = "" }
+            guard let flag = current, maximums[flag] == nil,
+                  let match = maximumPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let limit = Range(match.range(at: 1), in: text).flatMap({ Int(text[$0]) })
+            else { return }
+            maximums[flag] = limit
+        }
+        for line in help.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("  -") || trimmed.isEmpty {
+                finish()
+                if let flag = serveMaximumOptions.first(where: { trimmed == $0 || trimmed.hasPrefix($0 + " ") }) {
+                    current = flag
+                    text = trimmed
+                }
+            } else if current != nil {
+                text += " " + trimmed
+            }
+        }
+        finish()
+        return maximums
+    }
+
     // MARK: Inspection
 
     /// Run the executable and read what it reports. Blocks for at most a few
@@ -403,7 +490,8 @@ struct SplashBuild: Equatable, Sendable {
             identity: identity,
             serveFlags: text.map(parseServeFlags(fromHelp:)) ?? [],
             serveChoices: text.map(parseServeChoices(fromHelp:)) ?? [:],
-            serveRanges: text.map(parseServeRanges(fromHelp:)) ?? [:]
+            serveRanges: text.map(parseServeRanges(fromHelp:)) ?? [:],
+            serveMaximums: text.map(parseServeMaximums(fromHelp:)) ?? [:]
         )
     }
 

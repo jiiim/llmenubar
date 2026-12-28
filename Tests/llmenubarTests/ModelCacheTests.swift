@@ -364,6 +364,60 @@ final class ModelCacheTests: XCTestCase {
         return data
     }
 
+    /// Splash loads a projector of the family's tower alone
+    /// (`upstream.projector_fit`), whatever its weights.
+    func testAProjectorOfAnotherTowerIsNoProjector() throws {
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        let repository = cache.appendingPathComponent("models--unsloth--Qwen4-35B-A3B-GGUF")
+        let snapshot = repository.appendingPathComponent("snapshots/\(commit)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repository.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(commit.utf8).write(to: repository.appendingPathComponent("refs/main"))
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-UD-Q4_K_M.gguf"))
+        let projector = snapshot.appendingPathComponent("mmproj-Q8_0.gguf")
+        func holds() -> Bool {
+            ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path)
+        }
+        for type in ["pixtral", nil] as [String?] {
+            try ggufV3Header(architecture: "clip", tensorTypes: [8], projectorType: type).write(to: projector)
+            XCTAssertFalse(holds(), type ?? "no type")
+            XCTAssertEqual(SplashModel.ggufProjector(atPath: projector.path), .init(precision: .q8_0, type: type))
+        }
+        // The other key is read where the first is absent.
+        try ggufV3Header(architecture: "clip", tensorTypes: [8], projectorTypeKey: "clip.vision.projector_type")
+            .write(to: projector)
+        XCTAssertTrue(holds())
+        // Another tower's projector of the same weights is in nobody's way.
+        try ggufV3Header(architecture: "clip", tensorTypes: [8], projectorType: "pixtral")
+            .write(to: snapshot.appendingPathComponent("mmproj-other-Q8_0.gguf"))
+        XCTAssertTrue(holds())
+    }
+
+    /// The line under the model field follows the engine, as Apply does.
+    func testTheOfflineStatusFollowsTheEnginesProjectorWeights() throws {
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        let repository = cache.appendingPathComponent("models--unsloth--Qwen4-35B-A3B-GGUF")
+        let snapshot = repository.appendingPathComponent("snapshots/\(commit)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repository.appendingPathComponent("refs"), withIntermediateDirectories: true)
+        try Data(commit.utf8).write(to: repository.appendingPathComponent("refs/main"))
+        try Data().write(to: snapshot.appendingPathComponent("Qwen4-35B-A3B-UD-Q4_K_M.gguf"))
+        try ggufV3Header(architecture: "clip", tensorTypes: [8])
+            .write(to: snapshot.appendingPathComponent("mmproj-Q8_0.gguf"))
+        func status(_ version: String) -> ModelStorageReport.Outcome {
+            ModelStorageReport.assessOffline(
+                model: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", subject: .model, languageOnly: false,
+                location: ModelCache.effectiveLocation(setting: cache.path, environmentText: ""),
+                revision: "", offlineChecksMatch: true, installedSelection: nil,
+                projectors: SplashBuild(identity: .splash(version: version), serveFlags: []).projectorPrecisions
+            ).outcome
+        }
+        XCTAssertEqual(status("1.9.3"), .alreadyDownloaded)
+        XCTAssertEqual(status("1.9.2"), .unknown)
+    }
+
     func testGGUFHeaderArchitectureProjectorSelectionAndAmbiguity() throws {
         let cache = try makeDirectory()
         let commit = "0123456789abcdef0123456789abcdef01234567"
@@ -405,16 +459,33 @@ final class ModelCacheTests: XCTestCase {
         try place("unsloth/Qwen4-35B-A3B-GGUF", file: "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf")
         XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
         XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: true, in: cache.path))
-        // Subfolder projector and Q8_0/unreadable projectors do not satisfy Qwen vision.
+        // A subfolder projector and an unreadable one do not satisfy Qwen vision; a Q8_0 one
+        // does only from Splash 1.9.3, where it comes after BF16, F32 and F16 (an
+        // earlier engine served such a repository with Text only).
+        let before193 = SplashBuild(identity: .splash(version: "1.9.2"), serveFlags: []).projectorPrecisions
+        let from193 = SplashBuild(identity: .splash(version: "1.9.3"), serveFlags: []).projectorPrecisions
         try place("unsloth/Qwen4-35B-A3B-GGUF", file: "sub/mmproj-BF16.gguf", data: bf16Projector)
-        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-Q8_0.gguf", data: q8Projector)
         try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-corrupt.gguf", data: Data("bad".utf8))
-        XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
+        XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, projectors: from193, in: cache.path))
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-Q8_0.gguf", data: q8Projector)
+        XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, projectors: before193, in: cache.path),
+                       "a Q8_0 projector alone is Text only for 1.9.2")
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, projectors: from193, in: cache.path),
+                      "a Q8_0 projector alone serves images from 1.9.3")
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: true, projectors: before193, in: cache.path))
+        // Two of Q8_0 describe no single tower, as two of any precision do.
+        try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-second-Q8_0.gguf", data: q8Projector)
+        XCTAssertFalse(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, projectors: from193, in: cache.path))
+        try FileManager.default.removeItem(at: cache.appendingPathComponent(
+            "models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/\(commit)/mmproj-second-Q8_0.gguf"))
 
-        // One BF16 projector (even alongside an F16 projector) is unambiguous and accepted.
+        // One BF16 projector (even alongside an F16 projector) is unambiguous and accepted,
+        // and a Q8_0 one beside it is not in its way.
         try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-F16.gguf", data: f16Projector)
         try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-BF16.gguf", data: bf16Projector)
-        XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, in: cache.path))
+        for projectors in [before193, from193] {
+            XCTAssertTrue(ModelCache.holdsModel("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", languageOnly: false, projectors: projectors, in: cache.path))
+        }
 
         // Adding a second root BF16 projector makes BF16 ambiguous, matching Splash select_vision refusal.
         try place("unsloth/Qwen4-35B-A3B-GGUF", file: "mmproj-second-BF16.gguf", data: bf16Projector)
@@ -558,6 +629,77 @@ final class ModelCacheTests: XCTestCase {
         try place("o/qwen4-adapter", file: "model.safetensors.index.json", data: index("model.vision_adapter.mm.0.weight"))
         try place("o/qwen4-adapter", file: "model-00001-of-00002.safetensors")
         XCTAssertTrue(ModelCache.holdsModel("o/qwen4-adapter", languageOnly: true, in: cache.path), "the adapter's shard is not the text's")
+    }
+
+    /// Splash 1.9.3's Mistral 5 Nano (`text_fallback`) serves text where its
+    /// tower is missing, as Inkling 2 and Muse Glimmer do.
+    func testOfflineRulesMatchSplashForMistral5Nano() throws {
+        let cache = try makeDirectory()
+        let commit = "0123456789abcdef0123456789abcdef01234567"
+        func place(_ repo: String, file: String, data: Data = Data()) throws {
+            let repoDir = cache.appendingPathComponent("models--\(repo.replacingOccurrences(of: "/", with: "--"))")
+            let target = repoDir.appendingPathComponent("snapshots/\(commit)/\(file)")
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: target)
+            let refFile = repoDir.appendingPathComponent("refs/main")
+            try FileManager.default.createDirectory(at: refFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(commit.utf8).write(to: refFile)
+        }
+        func index(_ tower: String) -> Data {
+            Data(#"{"weight_map":{"language_model.model.embed_tokens.weight":"model-00001-of-00002.safetensors","\#(tower)":"model-00002-of-00002.safetensors"}}"#.utf8)
+        }
+
+        // An MLX checkpoint: the tower, as Splash names its prefixes (`kCheckpointPrefixes`) and
+        // Mistral's projector beside it, is in shards the text does not need. Nothing but the
+        // text shard is cached, and no image processor either.
+        for (repo, config, tower) in [
+            ("o/mistral-type", #"{"model_type":"mistral_large5","text_config":{"model_type":"mistral_large5"}}"#, "model.vision_tower.patch_conv.weight"),
+            ("o/mistral-text-type", #"{"text_config":{"model_type":"mistral_large5_text"}}"#, "vision_tower.patch_conv.weight"),
+            ("o/mistral-projector", #"{"text_config":{"model_type":"mistral_large5"}}"#, "multi_modal_projector.linear_1.weight"),
+            ("o/mistral-model-projector", #"{"text_config":{"model_type":"mistral_large5"}}"#, "model.multi_modal_projector.linear_2.weight"),
+            // Nothing in its config names the family: its repository's name does.
+            ("mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp", #"{"architectures":["SomethingElse"]}"#, "multi_modal_projector.norm.weight"),
+        ] {
+            try place(repo, file: "config.json", data: Data(config.utf8))
+            try place(repo, file: "tokenizer.json")
+            try place(repo, file: "tokenizer_config.json")
+            try place(repo, file: "model.safetensors.index.json", data: index(tower))
+            try place(repo, file: "model-00001-of-00002.safetensors")
+            XCTAssertTrue(ModelCache.holdsModel(repo, languageOnly: false, in: cache.path), repo)
+            XCTAssertTrue(ModelCache.holdsModel(repo, languageOnly: true, in: cache.path), repo)
+        }
+        // The tokenizer is required of it as of every family: Splash refuses a checkpoint without a tokenizer.json.
+        try place("o/mistral-no-tokenizer", file: "config.json", data: Data(#"{"text_config":{"model_type":"mistral_large5"}}"#.utf8))
+        try place("o/mistral-no-tokenizer", file: "tokenizer_config.json")
+        try place("o/mistral-no-tokenizer", file: "model.safetensors.index.json", data: index("vision_tower.x"))
+        try place("o/mistral-no-tokenizer", file: "model-00001-of-00002.safetensors")
+        XCTAssertFalse(ModelCache.holdsModel("o/mistral-no-tokenizer", languageOnly: true, in: cache.path))
+        // Without the text shard it is not whole.
+        try place("o/mistral-no-text", file: "config.json", data: Data(#"{"text_config":{"model_type":"mistral_large5"}}"#.utf8))
+        try place("o/mistral-no-text", file: "tokenizer.json")
+        try place("o/mistral-no-text", file: "tokenizer_config.json")
+        try place("o/mistral-no-text", file: "model.safetensors.index.json", data: index("multi_modal_projector.linear_1.weight"))
+        try place("o/mistral-no-text", file: "model-00002-of-00002.safetensors")
+        XCTAssertFalse(ModelCache.holdsModel("o/mistral-no-text", languageOnly: false, in: cache.path))
+
+        // A GGUF (`nemochonk`) is whole without a projector, with images or not, while a Qwen one is not.
+        try place("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", file: "NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf",
+                  data: makeGGUFv3Header(architecture: "nemochonk"))
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS", languageOnly: false, in: cache.path))
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS", languageOnly: true, in: cache.path))
+        // Its MTP head, published beside it, is no target of the repository, and a name alone says
+        // the same where the header cannot be read.
+        try place("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", file: "mtp-NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf",
+                  data: makeGGUFv3Header(architecture: "nemochonk"))
+        XCTAssertTrue(ModelCache.holdsModel("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS", languageOnly: false, in: cache.path))
+        try place("ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF", file: "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.gguf",
+                  data: Data("unreadable".utf8))
+        XCTAssertTrue(ModelCache.holdsModel("ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS", languageOnly: false, in: cache.path))
+        XCTAssertFalse(ModelFamily.requiresVisionProjector(huggingFaceModel: "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS"))
+        XCTAssertEqual(
+            ModelFamily.mlxVisionRequirement(configAtPath: "/nowhere", huggingFaceModel: "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp"),
+            .optional
+        )
     }
 
     func testARepositoryWithNoVariantIsItsWeights() {
@@ -1234,6 +1376,59 @@ final class ModelCacheTests: XCTestCase {
         XCTAssertTrue(try isWellFormed(", \"vision_unavailable\": \"its vision tower: not served\"", records: .withoutChangeTime))
     }
 
+    /// `assembly._well_formed` of Splash 1.9.3 takes the options its record says
+    /// the app offers by, `quantizable_weights` and `reasoning`, as it has since
+    /// 1.7.4; 1.9.3 records the `off` of the model's efforts in `reasoning` too,
+    /// and writes a record of 1.9.2's, which lacks it, again at the first start
+    /// (`upstream._lacks_options`). A record with or without `off` is an
+    /// installation to every release, so the offline checks take both.
+    func testARecordMayHoldTheOptionsAndTheOffOfSplash193() throws {
+        func isWellFormed(_ extra: String, records: AssemblyRecords) throws -> Bool {
+            let json = splashRecordJSON(files: "{\"target/M.gguf\": \(splashRecordEntry("/x"))}", extra: extra)
+            let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            return SplashInstallation.isWellFormedRecord(record, records: records)
+        }
+        let efforts = "\"thinks\": true, \"efforts\": [\"low\", \"high\", \"max\"], \"default\": \"high\""
+        let from193 = ", \"quantizable_weights\": false, \"reasoning\": {\(efforts), \"off\": false}"
+        let from192 = ", \"quantizable_weights\": false, \"reasoning\": {\(efforts)}"
+        for records in [AssemblyRecords.withChangeTime, .withoutChangeTime, .withTowerSources] {
+            XCTAssertTrue(try isWellFormed(from193, records: records), "\(records)")
+            XCTAssertTrue(try isWellFormed(from192, records: records), "\(records)")
+            XCTAssertTrue(try isWellFormed(", \"quantizable_weights\": null, \"reasoning\": null", records: records), "\(records)")
+            XCTAssertTrue(try isWellFormed("", records: records), "a record of before 1.7.4 holds neither")
+            XCTAssertFalse(try isWellFormed(", \"reasoning\": [\"low\"]", records: records), "\(records)")
+            XCTAssertFalse(try isWellFormed(", \"quantizable_weights\": 1", records: records), "\(records)")
+            XCTAssertFalse(try isWellFormed(", \"options\": {}", records: records), "a key no release writes")
+        }
+    }
+
+    /// An assembly whose reasoning has no `off` is one Splash 1.9.2 wrote and 1.9.3 serves as installed, by
+    /// the same check, and the other way round.
+    func testAnAssemblyWithOrWithoutTheOffOfItsReasoningVerifiesForEveryRelease() throws {
+        let directory = try makeDirectory()
+        let blob = directory.appendingPathComponent("blob")
+        try Data("weights".utf8).write(to: blob)
+        let assembly = directory.appendingPathComponent("assembly")
+        try FileManager.default.createDirectory(at: assembly.appendingPathComponent("target"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: assembly.appendingPathComponent("target/M.gguf").path, withDestinationPath: blob.path)
+        var recorded = stat()
+        XCTAssertEqual(stat(blob.path, &recorded), 0)
+        let mtime = Int64(recorded.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(recorded.st_mtimespec.tv_nsec)
+        let entry = "{\"path\": \"\(blob.path)\", \"bytes\": \(recorded.st_size), \"mtime_ns\": \(mtime), "
+            + "\"digest\": \"\(String(repeating: "b", count: 40))\"}"
+        let efforts = "\"thinks\": true, \"efforts\": [\"low\", \"high\"], \"default\": \"high\""
+        for reasoning in ["{\(efforts)}", "{\(efforts), \"off\": false}"] {
+            let json = splashRecordJSON(
+                files: "{\"target/M.gguf\": \(entry)}",
+                extra: ", \"quantizable_weights\": true, \"reasoning\": \(reasoning)")
+            try Data(json.utf8).write(to: assembly.appendingPathComponent("model.json"))
+            for records in [AssemblyRecords.withoutChangeTime, .withTowerSources] {
+                XCTAssertTrue(SplashInstallation.hasVerifiedAssembly(at: assembly.path, records: records), "\(records) \(reasoning)")
+            }
+        }
+    }
+
     /// An assembly with `tower_sources` verifies for Splash 1.9.2 and not for 1.9.1.
     func testAnAssemblyWithTowerSourcesVerifiesOnlyForSplash192() throws {
         let directory = try makeDirectory()
@@ -1704,7 +1899,12 @@ extension ModelCacheTests {
 /// `files` is the JSON of its entries, `extra` more top-level keys.
 /// A GGUF version 3 header of `architecture` with one tensor of each of
 /// `tensorTypes`, which is all the app reads of a file.
-func ggufV3Header(architecture: String, tensorTypes: [UInt32] = []) -> Data {
+/// A `clip` header is a Qwen projector unless `projectorType` says otherwise.
+func ggufV3Header(
+    architecture: String, tensorTypes: [UInt32] = [], projectorType: String? = "qwen3vl_merger",
+    projectorTypeKey: String = "clip.projector_type"
+) -> Data {
+    let type = architecture == "clip" ? projectorType : nil
     var data = Data("GGUF".utf8)
     func appendUInt32(_ value: UInt32) {
         var le = value.littleEndian
@@ -1721,7 +1921,7 @@ func ggufV3Header(architecture: String, tensorTypes: [UInt32] = []) -> Data {
     }
     appendUInt32(3) // version 3
     appendUInt64(UInt64(tensorTypes.count))
-    appendUInt64(3) // metadata kv count
+    appendUInt64(type == nil ? 3 : 4) // metadata kv count
 
     // Leading scalar + string-array keys exercise skipping before general.architecture.
     appendString("general.file_type")
@@ -1738,6 +1938,12 @@ func ggufV3Header(architecture: String, tensorTypes: [UInt32] = []) -> Data {
     appendString("general.architecture")
     appendUInt32(8) // string
     appendString(architecture)
+
+    if let type {
+        appendString(projectorTypeKey)
+        appendUInt32(8) // string
+        appendString(type)
+    }
 
     for (index, typeID) in tensorTypes.enumerated() {
         appendString("t\(index)")

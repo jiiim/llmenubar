@@ -324,6 +324,125 @@ final class ModelFamilyTests: XCTestCase {
         XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config("")))
     }
 
+    /// Splash 1.9.3's Mistral 5 Nano, family `NemoChonk-Nano-95B-A7B`, by the
+    /// names of its Hub repositories and of what its model type and architecture say.
+    func testMistral5NanoIsKnownByTheNamesItGoesBy() {
+        func config(_ model: String) -> ServerConfiguration.Config {
+            var config = ServerConfiguration.Config()
+            config.huggingFaceModel = model
+            return config
+        }
+        for model in ["unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ2_XXS",
+                      "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS",
+                      "mlx-community/NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp",
+                      "lmstudio-community/Mistral-5-Nano-GGUF:Q4_K_M",
+                      "someone/mistral_large5-nano-4bit"] {
+            XCTAssertTrue(ModelFamily.isMistral5(config(model)), model)
+            XCTAssertFalse(ModelFamily.isQwen4(config(model)), model)
+            XCTAssertFalse(ModelFamily.allowsLoopAdapter(config(model)), "no loop adapter: \(model)")
+            XCTAssertFalse(ModelFamily.allowsMuseGlimmerOnly(config(model)), "no INT4 KV cache: \(model)")
+            XCTAssertEqual(ModelFamily.mlxVisionRequirement(configAtPath: "/nowhere", huggingFaceModel: model), .optional, model)
+        }
+        // The owner's name says nothing of the model, and other families are no Mistral 5.
+        XCTAssertFalse(ModelFamily.isMistral5(config("nemochonk-labs/Qwen3.8-27B-GGUF:UD-Q4_K_M")))
+        for model in ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M", "meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K",
+                      "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M", "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+                      "TheBloke/Mistral-7B-v0.1-GGUF:Q4_K_M", ""] {
+            XCTAssertFalse(ModelFamily.isMistral5(config(model)), model)
+        }
+        // An unknown name still defers to Splash.
+        XCTAssertTrue(ModelFamily.allowsLoopAdapter(config("team/custom-assistant-GGUF:Q4_K_M")))
+        // Mistral 5's close is the one `thinking_end_tokens` ends with, and its own chat of tools is no Qwen's.
+        XCTAssertTrue(ModelFamily.mlxVisionRequirement(
+            configAtPath: "/nowhere", huggingFaceModel: "unsloth/Qwen4-35B-A3B-GGUF") == .required)
+        // A GGUF of its architecture asks for no projector: it serves text without one.
+        XCTAssertFalse(ModelFamily.ggufArchitectureRequiresVisionProjector("nemochonk"))
+        XCTAssertTrue(ModelFamily.ggufArchitectureRequiresVisionProjector("qwen35"))
+    }
+
+    func testWhatALocalMistral5NanoIsComesFromItsFilesAndItsConfiguration() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-mistral-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func make(_ path: String, files: [String: String]) throws -> URL {
+            let folder = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (name, text) in files { try Data(text.utf8).write(to: folder.appendingPathComponent(name)) }
+            return folder
+        }
+        func local(_ path: String) -> ServerConfiguration.Config {
+            var config = ServerConfiguration.Config()
+            config.modelSource = .local
+            config.modelPath = path
+            return config
+        }
+        // A checkpoint, by its model type and architecture.
+        let checkpoint = try make("elsewhere/abc123", files: [
+            "config.json": #"{"model_type": "mistral_large5", "architectures": ["MistralLarge5ForConditionalGeneration"]}"#,
+        ])
+        let checkpointIdentity = ModelFamily.identity(ofLocalPath: checkpoint.path)
+        XCTAssertTrue(ModelFamily.isMistral5(local(checkpoint.path), localIdentity: checkpointIdentity))
+        XCTAssertFalse(ModelFamily.isQwen4(local(checkpoint.path), localIdentity: checkpointIdentity))
+        // A composite one that names the family in its text_config alone.
+        let composite = try make("elsewhere/def456", files: [
+            "config.json": #"{"model_type": "composite", "text_config": {"model_type": "mistral_large5"}}"#,
+        ])
+        XCTAssertTrue(ModelFamily.isMistral5(
+            local(composite.path), localIdentity: ModelFamily.identity(ofLocalPath: composite.path)))
+        // A folder of GGUFs, by the model file's name: the projector, the draft, the MTP head
+        // and the importance matrix beside it are no part of the model's name.
+        let shards = try make("elsewhere/UD-IQ2_XXS", files: [
+            "mmproj-F16.gguf": "", "DFlash-Nano.gguf": "", "dflash-nano.gguf": "", "mtp-NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf": "",
+            "imatrix_unsloth.gguf": "", "NemoChonk-Nano-95B-A7B-Preview.imatrix.gguf": "",
+            "nemochonk-nano-95b-a7b-preview-UD-IQ2_XXS-00001-of-00003.gguf": "",
+        ])
+        let identity = ModelFamily.identity(ofLocalPath: shards.path)
+        XCTAssertEqual(identity, "nemochonk-nano-95b-a7b-preview")
+        XCTAssertTrue(ModelFamily.isMistral5(local(shards.path), localIdentity: identity))
+        // A head alone names no family, as a draft's file does not.
+        let head = try make("elsewhere/UD-Q4_K_M", files: [
+            "mtp-model-UD-Q4_K_M.gguf": "", "qwen4-35b-a3b-UD-Q4_K_M.gguf": "",
+        ])
+        XCTAssertEqual(ModelFamily.identity(ofLocalPath: head.path), "qwen4-35b-a3b", "an MTP head names no family")
+        // A Hugging Face cache folder of its checkpoint.
+        let cached = try make("hub/models--mlx-community--NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp/snapshots/abc123", files: [:])
+        XCTAssertTrue(ModelFamily.isMistral5(local(cached.path), localIdentity: ModelFamily.identity(ofLocalPath: cached.path)))
+        // Before the disk has been read, the path's name is all there is.
+        XCTAssertTrue(ModelFamily.isMistral5(local("/models/NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf")))
+    }
+
+    /// Splash tells a GGUF's family from its header, so a Mistral 5 Nano under
+    /// another name is one still: its context ceiling and thinking close are.
+    func testARenamedMistral5GGUFIsKnownByItsHeader() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-family-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("UD-IQ2_XXS")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let header = ggufV3Header(architecture: "nemochonk")
+        let file = root.appendingPathComponent("renamed.gguf")
+        try header.write(to: file)
+        try header.write(to: folder.appendingPathComponent("weights.gguf"))
+        for path in [file.path, folder.path] {
+            var config = ServerConfiguration.Config()
+            config.modelSource = .local
+            config.modelPath = path
+            let identity = ModelFamily.identity(ofLocalPath: path)
+            XCTAssertEqual(identity, "nemochonk", path)
+            XCTAssertTrue(ModelFamily.isMistral5(config, localIdentity: identity), path)
+
+            config.maxContext = "1024K"
+            config.thinkingEndText = "Done.[/THINK]"
+            var derived = SplashDerivedState()
+            derived.localModelIdentity = identity
+            let errors = config.validationErrors(derived: derived)
+            XCTAssertNil(errors[.maxContext], path)
+            XCTAssertNil(errors[.thinkingEndText], path)
+        }
+        // An architecture that several families share names none: the name does.
+        let shared = root.appendingPathComponent("Qwen4-35B-A3B-UD-Q4_K_M.gguf")
+        try ggufV3Header(architecture: "qwen4exp").write(to: shared)
+        XCTAssertEqual(ModelFamily.identity(ofLocalPath: shared.path), "qwen4-35b-a3b")
+    }
+
     func testWhatALocalModelIsComesFromWhereItLivesAndWhatItHolds() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-family-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

@@ -130,6 +130,7 @@ struct SplashDerivedState: Equatable, Sendable {
                 installationLink: cacheLink,
                 tableRule: build.sharedTableRule,
                 records: records,
+                projectors: build.projectorPrecisions,
                 in: cache
             ) {
                 issues[.huggingFaceModel] = offlineMessage(for: .huggingFaceModel)
@@ -496,7 +497,12 @@ extension ServerConfiguration.Config {
             }
         }
         if !loraPath.isEmpty {
-            if !PathText.isAbsolute(loraPath) {
+            if !derived.leavesModelIdentityToSplash,
+               ModelFamily.isMistral5(self, localIdentity: derived.localModelIdentity) {
+                // Splash refuses it when it prepares the model, after the
+                // download: no layout of the family takes an adapter.
+                fail(.loraPath, "Splash applies no LoRA adapter to Mistral 5 Nano. Choose another model, or use None.")
+            } else if !PathText.isAbsolute(loraPath) {
                 fail(.loraPath, "Choose the adapter's folder with the Choose button.")
             } else if let issue = derived.loraIssue {
                 fail(.loraPath, issue)
@@ -578,12 +584,13 @@ extension ServerConfiguration.Config {
             SplashOptionValues.isAuto($0) || SplashOptionValues.byteCount($0) != nil
         }
         // The engine takes 1024K from Splash 1.7.6, but a model serves up to
-        // its own limit: Qwen4-35B-A3B and Muse Glimmer 1,048,576 tokens, the
-        // others 1,010,000.
+        // its own limit: Qwen4-35B-A3B, Muse Glimmer and Mistral 5 Nano
+        // 1,048,576 tokens, the others 1,010,000.
         let spacingCeiling = SplashOptionValues.maximumContextTokens(for: derived.build)
         let contextCeiling = derived.leavesModelIdentityToSplash
             || ModelFamily.isQwen4(self, localIdentity: derived.localModelIdentity)
             || ModelFamily.isMuseGlimmer(self, localIdentity: derived.localModelIdentity)
+            || ModelFamily.isMistral5(self, localIdentity: derived.localModelIdentity)
             ? spacingCeiling : SplashOptionValues.previousMaximumContextTokens
         check(maxContext, .maxContext, "Use auto, or a token count up to \(contextCeiling) such as 100K or 1M.", &errors) {
             SplashOptionValues.isAuto($0) || SplashOptionValues.contextTokens($0, maximum: contextCeiling) != nil
@@ -676,16 +683,20 @@ extension ServerConfiguration.Config {
         }
         // Splash stops the start of a model whose thinking end text does not end
         // with the close of its thinking. </think> stands for every model's close;
-        // a model's own, Inkling's <|end_message|> or Muse Glimmer's <|eom|>, also
-        // ends it. How many tokens the text takes only the tokenizer says.
+        // a model's own, Inkling's <|end_message|>, Muse Glimmer's <|eom|> or
+        // Mistral 5 Nano's [/THINK], also ends it (`think_close`, whose token
+        // `thinking_end_tokens` wants last). How many tokens the text takes only
+        // the tokenizer says.
         if !thinkingEndText.isEmpty {
             let text = SplashOptionValues.withoutTrailingWhitespace(thinkingEndText)
-            // A launch has not read a local model's folder, so it may be of either family.
+            // A launch has not read a local model's folder, so it may be of any family.
             var closes: [String] = []
             if ModelFamily.isInkling(self, localIdentity: derived.localModelIdentity)
                 || derived.leavesModelIdentityToSplash { closes.append("<|end_message|>") }
             if ModelFamily.isMuseGlimmer(self, localIdentity: derived.localModelIdentity)
                 || derived.leavesModelIdentityToSplash { closes.append("<|eom|>") }
+            if ModelFamily.isMistral5(self, localIdentity: derived.localModelIdentity)
+                || derived.leavesModelIdentityToSplash { closes.append("[/THINK]") }
             if !text.hasSuffix("</think>"), !closes.contains(where: text.hasSuffix) {
                 let names = ["</think>"] + closes
                 let list = names.count == 1 ? names[0]
@@ -714,12 +725,16 @@ extension ServerConfiguration.Config {
             SplashOptionValues.isShutdownTimeout($0)
         }
         // Before Splash 1.9.0 an engine refuses auto, so the message does not offer it.
+        // From Splash 1.9.3 it takes at most 3000, and a start with more is refused.
         let queueSizeAuto = derived.build.supportsQueueSizeAuto
+        let queueSizeMaximum = derived.build.queueSizeMaximum
+        let queueSizeNumbers = queueSizeMaximum.map { "a whole number from 1 to \($0)" } ?? "a whole number greater than 0"
         check(queueSize, .queueSize,
-              queueSizeAuto ? "Use auto, or a whole number greater than 0." : "Use a whole number greater than 0.",
+              queueSizeAuto ? "Use auto, or \(queueSizeNumbers)." : "Use \(queueSizeNumbers).",
               &errors) {
             if SplashOptionValues.isAutoQueueSize($0) { return true }
-            return (SplashOptionValues.pythonInteger($0) ?? 0) > 0
+            guard let requests = SplashOptionValues.pythonInteger($0), requests > 0 else { return false }
+            return queueSizeMaximum.map { requests <= $0 } ?? true
         }
         let concurrentRange = derived.build.concurrentRequestRange
         check(maxConcurrentRequests, .maxConcurrentRequests, "Use a whole number from \(concurrentRange.lowerBound) to \(concurrentRange.upperBound).", &errors) {

@@ -27,6 +27,24 @@ extension SettingsView {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                if ![.modelDefault, .off, .low, .high, .max].contains(editor.draft.reasoningEffort),
+                   ModelFamily.isMistral5(draft, localIdentity: derived.localModelIdentity) {
+                    Text("Mistral 5 Nano has Low, High (its default) and Max. Splash takes Minimal as Low, Medium as High and Extra high as Max.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if editor.draft.reasoningEffort == .off,
+                   ModelFamily.isMuseGlimmer(draft, localIdentity: derived.localModelIdentity) {
+                    Text("Muse Glimmer has no setting that turns thinking off. Splash 1.9.3 and later run it at Low for Off. A Thinking tokens limit of 0 still does without.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if editor.draft.reasoningEffort == .off,
+                   ModelFamily.isMistral5(draft, localIdentity: derived.localModelIdentity) {
+                    Text("Mistral 5 Nano has no setting that turns thinking off. Splash runs it at Low for Off. With a Thinking tokens limit of 0 it still thinks for one token.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if let error = validationErrors[.reasoningEffort] {
                     validationLabel(error, for: .reasoningEffort)
                 }
@@ -48,7 +66,7 @@ extension SettingsView {
                     Picker("Strict thinking", selection: $editor.draft.strictThinking) {
                         ForEach(ServerConfiguration.StrictThinking.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Text("Leave it unset unless replies sometimes end with reasoning and no answer or tool call, which a coding agent takes for a finished turn. Qwen4-35B-A3B and Qwen3.8-Flash-Next do this now and then in long turns. A reply cannot end until its thinking closes, so thinking that would have stopped runs on and some replies come out differently; Thinking tokens bounds it. When tools are available holds the requests that offer tools, as an agent's turns do, and needs Splash 1.8.1 or later. Always holds every request and needs Splash 1.7.8 or later. Off needs Splash 1.8.1 or later and overrides SPLASH_STRICT_THINKING, which Engine default leaves to decide. It acts on the Qwen models, not on Inkling, Flint or Muse Glimmer.")
+                    Text("Leave it unset unless replies sometimes end with reasoning and no answer or tool call, which a coding agent takes for a finished turn. Qwen4-35B-A3B and Qwen3.8-Flash-Next do this now and then in long turns. A reply cannot end until its thinking closes, so thinking that would have stopped runs on and some replies come out differently; Thinking tokens bounds it. When tools are available holds the requests that offer tools, as an agent's turns do, and needs Splash 1.8.1 or later. Always holds every request and needs Splash 1.7.8 or later. Off needs Splash 1.8.1 or later and overrides SPLASH_STRICT_THINKING, which Engine default leaves to decide. It acts on the Qwen models, not on Inkling, Flint, Muse Glimmer or Mistral 5 Nano.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let error = validationErrors[.strictThinking] {
@@ -91,9 +109,11 @@ extension SettingsView {
                     text: $editor.draft.queueSize,
                     field: .queueSize,
                     prompt: derived.build.supportsQueueSizeAuto ? "Auto" : "32",
-                    note: derived.build.supportsQueueSizeAuto
+                    note: (derived.build.supportsQueueSizeAuto
                         ? "Requests taken at once, running or waiting; more are turned away. Auto takes twice the requests running at once, and at least 32. Auto needs Splash 1.9.0 or later."
-                        : "Requests taken at once, running or waiting; more are turned away."
+                        : "Requests taken at once, running or waiting; more are turned away.")
+                        + (derived.build.queueSizeMaximum.map { " At most \(NativeContextWindow.grouped($0))." }
+                            ?? " Splash 1.9.3 and later take at most 3,000.")
                 )
                 textRow(
                     "Running at once",

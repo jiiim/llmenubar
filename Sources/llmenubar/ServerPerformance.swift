@@ -342,13 +342,23 @@ struct ServerPerformanceLogParser {
     }
 
     private static func message(in line: String) -> Substring? {
+        let characters = Array(line.prefix(20))
+        func isDigits(_ positions: [Int]) -> Bool {
+            positions.allSatisfy { characters[$0].isASCII && characters[$0].isNumber }
+        }
         // `12:34:56 ` is nine characters with a colon in the third and sixth.
-        let characters = Array(line.prefix(9))
-        guard characters.count == 9,
-              characters[2] == ":", characters[5] == ":", characters[8] == " ",
-              [0, 1, 3, 4, 6, 7].allSatisfy({ characters[$0].isASCII && characters[$0].isNumber })
+        func isTime(at start: Int) -> Bool {
+            characters.count >= start + 9
+                && characters[start + 2] == ":" && characters[start + 5] == ":" && characters[start + 8] == " "
+                && isDigits([0, 1, 3, 4, 6, 7].map { start + $0 })
+        }
+        if isTime(at: 0) { return line.dropFirst(9) }
+        // From Splash 1.9.3 the date comes first: `2026-12-25 12:34:56 `.
+        guard characters.count == 20,
+              characters[4] == "-", characters[7] == "-", characters[10] == " ",
+              isDigits([0, 1, 2, 3, 5, 6, 8, 9]), isTime(at: 11)
         else { return nil }
-        return line.dropFirst(9)
+        return line.dropFirst(20)
     }
 
     /// The whole number of the field that starts with `label`, as in

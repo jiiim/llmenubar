@@ -42,7 +42,9 @@ extension SettingsView {
                 Section("Keeping the cache") {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Keep after stopping", isOn: $editor.draft.persistentCache)
-                            .help(derived.build.keepsReplies
+                            .help(derived.build.encryptsCache
+                                ? "The next start of the model goes on from the prompts and recent replies it kept, encrypted. Off by default. A cache of an earlier release starts empty once."
+                                : derived.build.keepsReplies
                                 ? "The next start of the model goes on from the prompts and recent replies it kept. Off by default."
                                 : "The next start of the model goes on from the prompts it kept. Off by default.")
                         if let error = validationErrors[.persistentCache] {
@@ -55,7 +57,9 @@ extension SettingsView {
                             field: .cacheDirectory,
                             errorKey: .cacheDirectory,
                             help: "Where the cache lives. Blank uses ~/Library/Caches/Splash/prefix-cache. "
-                                + (derived.build.keepsReplies
+                                + (derived.build.encryptsCache
+                                    ? "The cache holds prompt text and the tokens of recent replies, encrypted, and the first model started deletes the unencrypted caches of earlier releases from this folder."
+                                    : derived.build.keepsReplies
                                     ? "The cache holds prompt text and the tokens of recent replies, unencrypted, so the folder is created for you alone."
                                     : "The cache holds prompt text, so the folder is created for you alone.")
                         )
