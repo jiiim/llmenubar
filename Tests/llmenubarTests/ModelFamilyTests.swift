@@ -443,6 +443,32 @@ final class ModelFamilyTests: XCTestCase {
         XCTAssertEqual(ModelFamily.identity(ofLocalPath: shared.path), "qwen4-35b-a3b")
     }
 
+    /// So are Muse Glimmer and Inkling, whose own thinking closes and, for Muse
+    /// Glimmer, context ceiling a renamed file keeps.
+    func testARenamedMuseGlimmerOrInklingGGUFIsKnownByItsHeader() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-family-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for (architecture, close) in [
+            ("muse-glimmer", "<|eom|>"), ("inkling2", "<|end_message|>"), ("inkling2_loop", "<|end_message|>"),
+        ] {
+            let file = root.appendingPathComponent("renamed-\(architecture).gguf")
+            try ggufV3Header(architecture: architecture).write(to: file)
+            var config = ServerConfiguration.Config()
+            config.modelSource = .local
+            config.modelPath = file.path
+            config.thinkingEndText = "Done." + close
+            var derived = SplashDerivedState()
+            derived.localModelIdentity = ModelFamily.identity(ofLocalPath: file.path)
+            XCTAssertEqual(derived.localModelIdentity, architecture)
+            XCTAssertNil(config.validationErrors(derived: derived)[.thinkingEndText], architecture)
+            if architecture == "muse-glimmer" {
+                config.maxContext = "1024K"
+                XCTAssertNil(config.validationErrors(derived: derived)[.maxContext])
+            }
+        }
+    }
+
     func testWhatALocalModelIsComesFromWhereItLivesAndWhatItHolds() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-family-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

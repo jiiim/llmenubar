@@ -85,7 +85,7 @@ enum ModelFamily {
 
     /// The GGUF architectures that alone name a family the app tells apart,
     /// whatever the file is called.
-    private static let namingArchitectures: Set<String> = ["nemochonk"]
+    private static let namingArchitectures: Set<String> = ["nemochonk", "muse-glimmer", "inkling2", "inkling2_loop"]
 
     private static func namingArchitecture(ofGGUF path: String) -> String? {
         SplashModel.ggufArchitecture(atPath: path).flatMap { namingArchitectures.contains($0) ? $0 : nil }
