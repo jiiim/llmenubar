@@ -169,15 +169,29 @@ enum ModelCache {
     /// that blob rather than fetching it again; a new revision's folder says
     /// nothing of whether the bytes are here.
     static func holds(_ file: HubFile, of repository: String, in cache: String, commit: String? = nil) -> Bool {
+        path(of: file, in: repository, cache: cache, commit: commit) != nil
+    }
+
+    /// Where the cache holds `file` of `repository`, as `holds` finds it.
+    static func path(of file: HubFile, in repository: String, cache: String, commit: String? = nil) -> String? {
         if let hash = file.hash, !hash.isEmpty, hash.allSatisfy({ $0.isHexDigit }) {
             let blob = "\(cache)/\(repositoryFolder(repository))/blobs/\(hash)"
             var status = stat()
             if stat(blob, &status) == 0, (status.st_mode & S_IFMT) == S_IFREG,
                file.bytes.map({ Int64(status.st_size) == $0 }) ?? true {
-                return true
+                return blob
             }
         }
-        return holds(file.name, of: repository, in: cache, commit: commit)
+        let snapshots = "\(cache)/\(repositoryFolder(repository))/snapshots"
+        let revisions: [String]
+        if let commit {
+            guard !commit.isEmpty, commit.allSatisfy({ $0.isHexDigit }) else { return nil }
+            revisions = [commit]
+        } else {
+            revisions = (try? FileManager.default.contentsOfDirectory(atPath: snapshots)) ?? []
+        }
+        return revisions.lazy.map { "\(snapshots)/\($0)/\(file.name)" }
+            .first { FileManager.default.fileExists(atPath: $0) }
     }
 
     private static func isSafeRelativePath(_ path: String) -> Bool {

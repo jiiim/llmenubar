@@ -340,7 +340,7 @@ struct ModelDownloadStatusView: View {
                     report = await ModelStorageReport.assess(
                         model: model, languageOnly: languageOnly, location: check.location,
                         revision: revision, token: token, installationLink: link,
-                        tableRule: check.tableRule, records: check.records
+                        tableRule: check.tableRule, records: check.records, projectors: check.projectors
                     )
                 }
             }

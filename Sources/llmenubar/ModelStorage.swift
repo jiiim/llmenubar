@@ -65,6 +65,70 @@ enum HubModelFiles {
         }.sorted()
     }
 
+    /// What can be said of the projector Splash takes of a repository's.
+    enum ProjectorChoice: Equatable {
+        case takes(HubFile, cached: Bool)
+        /// Nothing listed will do, or what the cache holds settles that two
+        /// of one precision rank first, which Splash refuses.
+        case noneLoads
+        /// It turns on the header of a file still on the Hub.
+        case uncertain
+    }
+
+    /// The root projector Splash takes of `files`, where `cachedPath` finds
+    /// those in the cache. `upstream.select_vision` reads each file and takes,
+    /// of the family's tower, BF16, else F32, F16, Q8_0 and, for Muse
+    /// Glimmer, Q4_1. A cached file is read so, and one of another tower or of
+    /// weights the family does not take is passed over. A file still on the
+    /// Hub can only go by its name, and is taken to be of the family's tower.
+    /// Where more than one is left, a name with no weights in it could rank
+    /// anywhere, and one of two that rank first may prove to be another's.
+    static func projector(
+        among files: [HubFile], tower: ModelFamily.ProjectorTower?, cachedPath: (HubFile) -> String? = { _ in nil }
+    ) -> ProjectorChoice {
+        func rank(_ precision: SplashModel.GGUFProjectorPrecision) -> Int {
+            switch precision {
+            case .bf16: return 0
+            case .f32: return 1
+            case .f16: return 2
+            case .q8_0: return 3
+            case .q4_1: return 4
+            }
+        }
+        func named(_ name: String) -> SplashModel.GGUFProjectorPrecision? {
+            let name = name.lowercased()
+            if name.contains("bf16") { return .bf16 }
+            if name.contains("f32") { return .f32 }
+            if name.contains("f16") { return .f16 }
+            if name.contains("q8") { return .q8_0 }
+            return name.contains("int4") || name.contains("q4") ? .q4_1 : nil
+        }
+        let projectors = Set(rootProjectors(in: files.map(\.name)))
+        let candidates: [(file: HubFile, precision: SplashModel.GGUFProjectorPrecision?, cached: Bool)] =
+            files.compactMap { file in
+                guard projectors.contains(file.name) else { return nil }
+                if let path = cachedPath(file) {
+                    guard let found = SplashModel.ggufProjector(atPath: path),
+                          tower.map({ found.type == $0.type && $0.precisions.contains(found.precision) }) ?? true
+                    else { return nil }
+                    return (file, found.precision, true)
+                }
+                let precision = named(file.name)
+                if let tower, let precision, !tower.precisions.contains(precision) { return nil }
+                return (file, precision, false)
+            }
+        guard let only = candidates.first else { return .noneLoads }
+        if candidates.count == 1 { return .takes(only.file, cached: only.cached) }
+        let ranked = candidates.compactMap { candidate in
+            candidate.precision.map { (file: candidate.file, rank: rank($0), cached: candidate.cached) }
+        }
+        guard ranked.count == candidates.count else { return .uncertain }
+        let best = ranked.map(\.rank).min()
+        let first = ranked.filter { $0.rank == best }
+        if first.count == 1 { return .takes(first[0].file, cached: first[0].cached) }
+        return first.allSatisfy(\.cached) ? .noneLoads : .uncertain
+    }
+
     /// Whether `names` holds any root GGUF vision projector (`mmproj*.gguf`).
     static func hasRootProjector(in names: [String]) -> Bool {
         !rootProjectors(in: names).isEmpty
@@ -323,10 +387,11 @@ enum HubModelFiles {
     }
 
     /// The files a start fetches. A GGUF variant is the GGUF file or the shards
-    /// Splash selects for it, plus the smallest root vision projector unless
-    /// the model is served as text only; a repository with no variant is its
-    /// safetensors weights and configuration, or its single root GGUF target
-    /// when it holds no safetensors checkpoint.
+    /// Splash selects for it, plus the root vision projector it takes, by name
+    /// (`projector(among:)`), unless the model is served as text only; a
+    /// repository with no variant is its safetensors weights and
+    /// configuration, or its single root GGUF target when it holds no
+    /// safetensors checkpoint.
     static func needed(
         from files: [HubFile], variant: String?, languageOnly: Bool, tableRule: SharedTableRule = .bf16First
     ) -> [HubFile] {
@@ -339,10 +404,8 @@ enum HubModelFiles {
         let weights = selectGGUF(in: files, variant: variant, tableRule: tableRule)
         guard !weights.isEmpty else { return [] }
         guard !languageOnly else { return weights }
-        let projector = files
-            .filter { !$0.name.contains("/") && isGGUF($0) && isProjector($0) }
-            .min { ($0.bytes ?? .max) < ($1.bytes ?? .max) }
-        return weights + (projector.map { [$0] } ?? [])
+        guard case .takes(let projector, _) = projector(among: files, tower: nil) else { return weights }
+        return weights + [projector]
     }
 
     /// The files of `repository`, from the Hub. Nil when it does not answer.
@@ -509,7 +572,8 @@ struct ModelStorageReport: Equatable, Sendable {
         token: String = "",
         installationLink: String? = nil,
         tableRule: SharedTableRule = .bf16First,
-        records: AssemblyRecords = .withTowerSources
+        records: AssemblyRecords = .withTowerSources,
+        projectors: [SplashModel.GGUFProjectorPrecision] = SplashBuild.newestProjectorPrecisions
     ) async -> ModelStorageReport {
         let free = ModelCache.freeBytes(at: location.path)
         guard let parsed = HubModelFiles.parse(model) else {
@@ -533,19 +597,32 @@ struct ModelStorageReport: Equatable, Sendable {
             at: installationLink, among: HubModelFiles.sharedTableNames(in: files), records: records) {
             selectable = HubModelFiles.keeping(table: kept, in: files)
         }
-        let needed = HubModelFiles.needed(
+        var needed = HubModelFiles.needed(
             from: selectable, variant: parsed.variant, languageOnly: languageOnly, tableRule: tableRule)
         guard !needed.isEmpty else {
             return ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
         }
-        // Splash chooses among a repository's root GGUF projectors by content,
-        // so any root GGUF projector already in the cache means vision is there.
-        let rootProjectors = Set(HubModelFiles.rootProjectors(in: files.map(\.name)))
-        let hasProjector = files.contains { rootProjectors.contains($0.name) && ModelCache.holds($0, of: parsed.repository, in: location.path, commit: commit) }
-        let missing = needed.filter { file in
-            if rootProjectors.contains(file.name), hasProjector { return false }
-            return !ModelCache.holds(file, of: parsed.repository, in: location.path, commit: commit)
+        func cachedPath(_ file: HubFile) -> String? {
+            ModelCache.path(of: file, in: parsed.repository, cache: location.path, commit: commit)
         }
+        // Which projector Splash takes depends on the family and on what each
+        // file holds, so a cached one spares a download only as that one.
+        let rootProjectors = Set(HubModelFiles.rootProjectors(in: files.map(\.name)))
+        if !languageOnly, needed.contains(where: { $0.name.lowercased().hasSuffix(".gguf") }) {
+            needed.removeAll { rootProjectors.contains($0.name) }
+            let architecture = needed.first.flatMap(cachedPath).flatMap(SplashModel.ggufArchitecture(atPath:))
+            let tower = ModelFamily.projectorTower(
+                architecture: architecture, huggingFaceModel: model, qwenPrecisions: projectors)
+            switch HubModelFiles.projector(among: files, tower: tower, cachedPath: cachedPath) {
+            case .takes(let projector, let cached):
+                if !cached { needed.append(projector) }
+            case .noneLoads where !(tower?.required ?? !rootProjectors.isEmpty):
+                break  // A family with a text fallback starts without one.
+            case .noneLoads, .uncertain:
+                return ModelStorageReport(location: location, freeBytes: free, outcome: .unknown)
+            }
+        }
+        let missing = needed.filter { cachedPath($0) == nil }
         return report(missing: missing, location: location, freeBytes: free,
                       mayReuseCachedCopy: tableRule.updatesCachedCopies && missing.contains {
                           ModelCache.mayUpdateFromAnotherCommit($0, of: parsed.repository, in: location.path, besides: commit)

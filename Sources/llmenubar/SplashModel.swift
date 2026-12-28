@@ -78,6 +78,8 @@ enum SplashModel {
         case f32 = "F32"
         case f16 = "F16"
         case q8_0 = "Q8_0"
+        /// Muse Glimmer's INT4 tower, which no other family takes.
+        case q4_1 = "Q4_1"
     }
 
     private struct GGUFHeaderSummary {
@@ -229,8 +231,9 @@ enum SplashModel {
     /// Reads a GGUF v3 vision projector header and classifies its precision
     /// identically to Splash 1.7.8 `install/upstream.py:read_projector`:
     /// `general.architecture == "clip"`, at least one tensor, and every tensor
-    /// type in `{F32 (0), F16 (1), Q8_0 (8), BF16 (30)}`, yielding the first
-    /// present in `(Q8_0, F16, BF16, F32)`. Nil when unreadable or unusable.
+    /// type in `{F32 (0), F16 (1), Q4_1 (3), Q8_0 (8), BF16 (30)}`, yielding the
+    /// first present in `(Q4_1, Q8_0, F16, BF16, F32)`. Nil when unreadable or
+    /// unusable.
     static func ggufProjectorPrecision(atPath path: String) -> GGUFProjectorPrecision? {
         ggufProjector(atPath: path)?.precision
     }
@@ -243,10 +246,11 @@ enum SplashModel {
               let types = summary.tensorTypes,
               !types.isEmpty
         else { return nil }
-        let supported: Set<UInt32> = [0, 1, 8, 30]
+        let supported: Set<UInt32> = [0, 1, 3, 8, 30]
         guard types.isSubset(of: supported) else { return nil }
         let precision: GGUFProjectorPrecision
-        if types.contains(8) { precision = .q8_0 }
+        if types.contains(3) { precision = .q4_1 }
+        else if types.contains(8) { precision = .q8_0 }
         else if types.contains(1) { precision = .f16 }
         else if types.contains(30) { precision = .bf16 }
         else if types.contains(0) { precision = .f32 }

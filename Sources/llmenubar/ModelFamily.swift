@@ -83,6 +83,41 @@ enum ModelFamily {
     /// projector of theirs.
     static let qwenProjectorType = "qwen3vl_merger"
 
+    /// The projectors a family's tower loads (`install/families.py`):
+    /// `projector_type`, and its `projectors`' weights.
+    struct ProjectorTower: Equatable, Sendable {
+        let type: String
+        let precisions: [SplashModel.GGUFProjectorPrecision]
+        /// Whether a start without one is refused rather than served as text.
+        var required = false
+    }
+
+    /// The tower of a GGUF model: by the architecture in its header, else, while
+    /// the weights are not there to read, by its repository's name. Nil where
+    /// neither says. The Qwen families' weights follow the engine's release.
+    static func projectorTower(
+        architecture: String?, huggingFaceModel model: String,
+        qwenPrecisions: [SplashModel.GGUFProjectorPrecision]
+    ) -> ProjectorTower? {
+        let widest: [SplashModel.GGUFProjectorPrecision] = [.bf16, .f32, .f16, .q8_0]
+        let qwen = ProjectorTower(type: qwenProjectorType, precisions: qwenPrecisions, required: true)
+        let inkling = ProjectorTower(type: "inkling2v", precisions: widest)
+        let muse = ProjectorTower(type: "muse-glimmer-1.5", precisions: widest + [.q4_1])
+        let mistral = ProjectorTower(type: "pixtral", precisions: widest)
+        switch architecture {
+        case "qwen35", "qwen35moe", "qwen4exp": return qwen
+        case "inkling2", "inkling2_loop": return inkling
+        case "muse-glimmer": return muse
+        case "nemochonk": return mistral
+        default: break
+        }
+        guard let name = key(huggingFaceModel: model)?.split(separator: "/").last.map(String.init) else { return nil }
+        if name.contains("inkling") { return inkling }
+        if isMuseGlimmerName(name) { return muse }
+        if isMistral5Name(name) { return mistral }
+        return requiresVisionProjector(huggingFaceModel: model) ? qwen : nil
+    }
+
     /// The GGUF architectures that alone name a family the app tells apart,
     /// whatever the file is called.
     private static let namingArchitectures: Set<String> = ["nemochonk", "muse-glimmer", "inkling2", "inkling2_loop"]

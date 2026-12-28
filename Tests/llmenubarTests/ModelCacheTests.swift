@@ -190,9 +190,9 @@ final class ModelCacheTests: XCTestCase {
         HubFile(name: "mmproj-F16.gguf", bytes: 850_000_000),
     ]
 
-    func testAVariantSelectsItsFileAndTheSmallestProjector() {
+    func testAVariantSelectsItsFileAndTheProjectorSplashTakesFirst() {
         let files = HubModelFiles.needed(from: listing, variant: "UD-Q6_K", languageOnly: false)
-        XCTAssertEqual(files.map(\.name), ["Qwen3.8-27B-UD-Q6_K.gguf", "mmproj-F16.gguf"])
+        XCTAssertEqual(files.map(\.name), ["Qwen3.8-27B-UD-Q6_K.gguf", "mmproj-BF16.gguf"])
         XCTAssertEqual(
             HubModelFiles.needed(from: listing, variant: "UD-Q6_K", languageOnly: true).map(\.name),
             ["Qwen3.8-27B-UD-Q6_K.gguf"],
@@ -1126,7 +1126,8 @@ final class ModelCacheTests: XCTestCase {
         let snapshot = cache.appendingPathComponent("models--o--r/snapshots/abc")
         try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: cache) }
-        FileManager.default.createFile(atPath: snapshot.appendingPathComponent("mmproj-F16.gguf").path, contents: Data())
+        try ggufV3Header(architecture: "clip", tensorTypes: [1])
+            .write(to: snapshot.appendingPathComponent("mmproj-F16.gguf"))
         let files = [HubFile(name: "m-Q4.gguf", bytes: 5_000), HubFile(name: "mmproj-F16.gguf", bytes: 700)]
         let report = await ModelStorageReport.assess(
             model: "o/r:Q4", languageOnly: false,
@@ -1135,7 +1136,151 @@ final class ModelCacheTests: XCTestCase {
         XCTAssertEqual(report.outcome, .fits(bytes: 5_000), "the projector is already there")
     }
 
-    func testAnyProjectorInTheCacheCountsAsTheModelsVision() async throws {
+    /// A projector of weights Splash passes over is not the one it loads, so
+    /// it spares no download.
+    func testACachedLaterProjectorDoesNotSpareThePreferredOne() async throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-proj-\(UUID().uuidString)")
+        let snapshot = cache.appendingPathComponent("models--o--r/snapshots/abc")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: cache) }
+        let weights = HubFile(name: "m-Q4.gguf", bytes: 5_000)
+        let bf16 = HubFile(name: "mmproj-m-BF16.gguf", bytes: 31)
+        let f16 = HubFile(name: "mmproj-m-F16.gguf", bytes: 29)
+        let q8 = HubFile(name: "mmproj-m-Q8_0.gguf", bytes: 17)
+        func place(_ file: HubFile) {
+            let type: UInt32 = file.name.contains("BF16") ? 30 : file.name.contains("F16") ? 1 : 8
+            let data = file.name.contains("mmproj") ? ggufV3Header(architecture: "clip", tensorTypes: [type]) : Data()
+            FileManager.default.createFile(atPath: snapshot.appendingPathComponent(file.name).path, contents: data)
+        }
+        func outcome(_ listing: [HubFile]) async -> ModelStorageReport.Outcome {
+            await ModelStorageReport.assess(
+                model: "o/r:Q4", languageOnly: false,
+                location: .init(path: cache.path, source: .llmenubar), listing: listing
+            ).outcome
+        }
+        place(weights)
+        place(q8)
+        var found = await outcome([weights, q8, f16, bf16])
+        XCTAssertEqual(found, .fits(bytes: 31))
+        place(f16)
+        found = await outcome([weights, q8, f16, bf16])
+        XCTAssertEqual(found, .fits(bytes: 31), "F16 comes after BF16")
+        found = await outcome([weights, q8, f16])
+        XCTAssertEqual(found, .alreadyDownloaded, "and before Q8_0")
+        found = await outcome([weights, q8])
+        XCTAssertEqual(found, .alreadyDownloaded, "Q8_0 where it is all there is")
+        place(bf16)
+        found = await outcome([weights, q8, f16, bf16])
+        XCTAssertEqual(found, .alreadyDownloaded)
+        // A name that says no weights may be any, so names cannot choose.
+        XCTAssertEqual(
+            HubModelFiles.projector(
+                among: [HubFile(name: "mmproj-Q8_0.gguf", bytes: 1), HubFile(name: "mmproj.gguf", bytes: 2)],
+                tower: nil),
+            .uncertain)
+    }
+
+    /// A cached projector is judged by what it holds: its tower, and whether
+    /// the family takes its weights and in what order.
+    func testACachedProjectorCountsOnlyAsTheOneSplashTakes() async throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-tower-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: cache) }
+        /// What is left to fetch of `repository`, holding `architecture`
+        /// weights and, of `listing`, the projector `cached`.
+        func outcome(
+            _ repository: String, architecture: String, cached: (name: String, header: Data),
+            listing: [HubFile], version: String = "1.9.3", also: (name: String, header: Data)? = nil
+        ) async throws -> ModelStorageReport.Outcome {
+            try? FileManager.default.removeItem(at: cache)
+            let snapshot = cache.appendingPathComponent(
+                "models--\(repository.replacingOccurrences(of: "/", with: "--"))/snapshots/abc")
+            try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+            try ggufV3Header(architecture: architecture).write(to: snapshot.appendingPathComponent("m-Q4.gguf"))
+            try cached.header.write(to: snapshot.appendingPathComponent(cached.name))
+            if let also { try also.header.write(to: snapshot.appendingPathComponent(also.name)) }
+            return await ModelStorageReport.assess(
+                model: "\(repository):Q4", languageOnly: false,
+                location: .init(path: cache.path, source: .llmenubar),
+                listing: [HubFile(name: "m-Q4.gguf", bytes: 5_000)] + listing,
+                projectors: SplashBuild(identity: .splash(version: version), serveFlags: []).projectorPrecisions
+            ).outcome
+        }
+        func header(_ type: UInt32, _ tower: String) -> Data {
+            ggufV3Header(architecture: "clip", tensorTypes: [type], projectorType: tower)
+        }
+
+        // Muse Glimmer takes Q8_0 before its INT4 tower, whose tensors are Q4_1.
+        let int4 = HubFile(name: "mmproj-muse-INT4.gguf", bytes: 16)
+        let museQ8 = HubFile(name: "mmproj-muse-Q8_0.gguf", bytes: 17)
+        var found = try await outcome(
+            "o/r", architecture: "muse-glimmer",
+            cached: (int4.name, header(3, "muse-glimmer-1.5")), listing: [int4, museQ8])
+        XCTAssertEqual(found, .fits(bytes: 17))
+        found = try await outcome(
+            "o/r", architecture: "muse-glimmer",
+            cached: (int4.name, header(3, "muse-glimmer-1.5")), listing: [int4])
+        XCTAssertEqual(found, .alreadyDownloaded, "INT4 where it is all there is")
+
+        // Another family's projector is passed over, however it is named.
+        let pixtral = HubFile(name: "mmproj-BF16.gguf", bytes: 31)
+        let qwenQ8 = HubFile(name: "mmproj-Q8_0.gguf", bytes: 17)
+        found = try await outcome(
+            "o/r", architecture: "qwen4exp", cached: (pixtral.name, header(30, "pixtral")), listing: [pixtral, qwenQ8])
+        XCTAssertEqual(found, .fits(bytes: 17))
+        found = try await outcome(
+            "o/r", architecture: "qwen4exp", cached: (pixtral.name, header(30, "pixtral")), listing: [pixtral])
+        XCTAssertEqual(found, .unknown, "a Qwen model has no start with that")
+        found = try await outcome(
+            "o/r", architecture: "nemochonk", cached: (pixtral.name, header(30, "pixtral")), listing: [pixtral, qwenQ8])
+        XCTAssertEqual(found, .alreadyDownloaded, "it is Mistral 5 Nano's own")
+
+        // None to take, or two of the precision Splash takes first, is no
+        // start for a Qwen model; the other families serve text.
+        let twin = HubFile(name: "mmproj-other-Q8_0.gguf", bytes: 18)
+        for (architecture, tower, expected) in [
+            ("qwen4exp", "qwen3vl_merger", ModelStorageReport.Outcome.unknown),
+            ("nemochonk", "pixtral", .alreadyDownloaded),
+        ] {
+            found = try await outcome(
+                "o/r", architecture: architecture, cached: (qwenQ8.name, header(8, tower)), listing: [qwenQ8, twin])
+            XCTAssertEqual(found, .unknown, "\(architecture): the one on the Hub may be another tower's")
+            found = try await outcome(
+                "o/r", architecture: architecture, cached: (twin.name, header(8, tower)), listing: [qwenQ8, twin],
+                also: (qwenQ8.name, header(8, tower)))
+            XCTAssertEqual(found, expected, "\(architecture): two cached")
+            found = try await outcome(
+                "o/r", architecture: architecture, cached: ("unlisted.gguf", Data()), listing: [qwenQ8, twin])
+            XCTAssertEqual(found, .unknown, "\(architecture): neither is read")
+            found = try await outcome(
+                "o/r", architecture: architecture, cached: ("unlisted.gguf", Data()), listing: [])
+            XCTAssertEqual(found, expected, "\(architecture): none listed")
+        }
+
+        // A name with no weights in it could rank anywhere among others.
+        let plain = HubFile(name: "mmproj-a.gguf", bytes: 10)
+        let other = HubFile(name: "mmproj-b.gguf", bytes: 17)
+        found = try await outcome(
+            "o/r", architecture: "muse-glimmer", cached: ("unlisted.gguf", Data()), listing: [plain, other])
+        XCTAssertEqual(found, .unknown, "two on the Hub")
+        found = try await outcome(
+            "o/r", architecture: "muse-glimmer",
+            cached: (other.name, header(8, "muse-glimmer-1.5")), listing: [plain, other])
+        XCTAssertEqual(found, .unknown, "beside a cached Q8_0")
+        found = try await outcome(
+            "o/r", architecture: "muse-glimmer", cached: ("unlisted.gguf", Data()), listing: [plain])
+        XCTAssertEqual(found, .fits(bytes: 10), "alone it is the one there is")
+
+        // The Qwen families take Q8_0 from 1.9.3 alone.
+        found = try await outcome(
+            "o/r", architecture: "qwen35", cached: (qwenQ8.name, header(8, "qwen3vl_merger")), listing: [qwenQ8])
+        XCTAssertEqual(found, .alreadyDownloaded)
+        found = try await outcome(
+            "o/r", architecture: "qwen35", cached: (qwenQ8.name, header(8, "qwen3vl_merger")), listing: [qwenQ8],
+            version: "1.9.2")
+        XCTAssertEqual(found, .unknown)
+    }
+
+    func testTheProjectorSplashTakesFirstCountsAsTheModelsVision() async throws {
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent("llmenubar-proj-\(UUID().uuidString)")
         let snapshot = cache.appendingPathComponent("models--o--r/snapshots/abc")
         try FileManager.default.createDirectory(at: snapshot.appendingPathComponent("notes"), withIntermediateDirectories: true)
@@ -1153,9 +1298,10 @@ final class ModelCacheTests: XCTestCase {
             model: "o/r:Q4", languageOnly: false,
             location: .init(path: cache.path, source: .llmenubar), listing: files
         )
-        XCTAssertEqual(missingProjector.outcome, .fits(bytes: 850))
+        XCTAssertEqual(missingProjector.outcome, .fits(bytes: 900))
 
-        FileManager.default.createFile(atPath: snapshot.appendingPathComponent("mmproj-BF16.gguf").path, contents: Data())
+        FileManager.default.createFile(atPath: snapshot.appendingPathComponent("mmproj-BF16.gguf").path,
+                                       contents: ggufV3Header(architecture: "clip", tensorTypes: [30]))
         let report = await ModelStorageReport.assess(
             model: "o/r:Q4", languageOnly: false,
             location: .init(path: cache.path, source: .llmenubar), listing: files
